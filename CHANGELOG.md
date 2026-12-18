@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.22](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.21...tidemeter-v0.1.22) (2026-12-18)
+
+
+### Bug Fixes
+
+* packages update ([c722af5](https://github.com/tidemeter/tidemeter/commit/c722af5261ea5932b95f41ddff3dad3c34f00fd8))
+
 ## [0.1.21](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.20...tidemeter-v0.1.21) (2026-11-19)
 
 
