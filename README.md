@@ -102,8 +102,8 @@ For contributors and anyone who wants to build from source.
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org) 26.13.1 or newer in the 26.x LTS line
-- [pnpm](https://pnpm.io) 12.21.0 (`npm install -g pnpm@12.21.0`)
+- [Node.js](https://nodejs.org) 26.15.1 or newer in the 26.x LTS line
+- [pnpm](https://pnpm.io) 12.30.1 (`npm install -g pnpm@12.30.1`)
 - [PostgreSQL](https://www.postgresql.org) 16+ (or use Docker for the database)
 
 ### Install & Run
@@ -369,14 +369,14 @@ For production, place TideMeter behind a reverse proxy (Nginx, Caddy, Traefik) f
 
 | Layer         | Technology                       |
 | ------------- | -------------------------------- |
-| Framework     | Next.js 16.4                     |
+| Framework     | Next.js 16.5                     |
 | CMS           | PayloadCMS 3                     |
 | Styling       | Tailwind CSS 4                   |
 | Charts        | Recharts                         |
 | State         | React Hooks                      |
 | Analytics ORM | Drizzle ORM                      |
 | Build         | Turborepo + pnpm                 |
-| Runtime       | Node.js 26.13.1 LTS (Alpine)      |
+| Runtime       | Node.js 26.15.1 LTS (Alpine)      |
 | Docker        | Multi-stage Dockerfile + Compose |
 
 ## Project Structure

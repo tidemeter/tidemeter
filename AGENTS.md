@@ -8,12 +8,12 @@ TideMeter is a Turborepo monorepo with four packages:
 
 | Package                | Path                  | Purpose                                         |
 | ---------------------- | --------------------- | ----------------------------------------------- |
-| `@tidemeter/web`       | `apps/web/`           | Next.js 16.4 + PayloadCMS 3 application         |
+| `@tidemeter/web`       | `apps/web/`           | Next.js 16.5 + PayloadCMS 3 application         |
 | `@tidemeter/tracker`   | `packages/tracker/`   | Lightweight tracking script (~1.5KB gzip)       |
 | `@tidemeter/analytics` | `packages/analytics/` | Analytics data layer (Drizzle ORM + ClickHouse) |
 | `@tidemeter/ui`        | `packages/ui/`        | Shared React UI components                      |
 
-**Stack**: Next.js 16.4, PayloadCMS 3, Tailwind CSS 4, Recharts, Drizzle ORM, TypeScript 5.9, pnpm 12
+**Stack**: Next.js 16.5, PayloadCMS 3, Tailwind CSS 4, Recharts, Drizzle ORM, TypeScript 5.9, pnpm 12
 
 ## Setup
 

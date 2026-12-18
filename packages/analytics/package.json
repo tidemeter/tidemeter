@@ -31,14 +31,14 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@clickhouse/client": "^1.25.0",
-    "clickhouse-migrations": "^1.6.0",
+    "@clickhouse/client": "^1.26.0",
+    "clickhouse-migrations": "^1.6.1",
     "drizzle-orm": "^0.45.4",
-    "postgres": "^3.4.9"
+    "postgres": "^3.4.11"
   },
   "devDependencies": {
     "@tidemeter/tsconfig": "workspace:*",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.12",
     "drizzle-kit": "^0.31.11",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"

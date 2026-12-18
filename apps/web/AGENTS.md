@@ -1,6 +1,6 @@
 # AGENTS.md — @tidemeter/web
 
-> Next.js 16.4 + PayloadCMS 3 web application for TideMeter analytics.
+> Next.js 16.5 + PayloadCMS 3 web application for TideMeter analytics.
 
 ## Quick Reference
 

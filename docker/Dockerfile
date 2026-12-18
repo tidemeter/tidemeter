@@ -3,8 +3,8 @@
 # ============================================
 
 # --- Stage 1: Dependencies ---
-FROM node:26.13.1-alpine AS deps
-RUN npm install --global pnpm@12.21.0
+FROM node:26.15.1-alpine AS deps
+RUN npm install --global pnpm@12.30.1
 WORKDIR /app
 
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
@@ -17,8 +17,8 @@ COPY packages/tsconfig/package.json ./packages/tsconfig/
 RUN pnpm install --frozen-lockfile
 
 # --- Stage 2: Builder ---
-FROM node:26.13.1-alpine AS builder
-RUN npm install --global pnpm@12.21.0
+FROM node:26.15.1-alpine AS builder
+RUN npm install --global pnpm@12.30.1
 WORKDIR /app
 
 ARG DATABASE_URL=postgresql://tidemeter:tidemeter@127.0.0.1:5432/tidemeter
@@ -43,7 +43,7 @@ COPY . .
 RUN pnpm turbo build
 
 # --- Stage 3: Runner ---
-FROM node:26.13.1-alpine AS runner
+FROM node:26.15.1-alpine AS runner
 RUN addgroup --system --gid 1001 tidemeter && \
     adduser --system --uid 1001 tidemeter
 
