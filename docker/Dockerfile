@@ -65,6 +65,10 @@ COPY --from=builder /app/packages/analytics/drizzle ./packages/analytics/drizzle
 # Copy ClickHouse migration files (read at runtime by migrate-clickhouse.ts)
 COPY --from=builder /app/packages/analytics/clickhouse ./packages/analytics/clickhouse
 
+# Expose the standalone backfill as a manual command for the non-root app user.
+RUN chmod 0555 ./packages/analytics/scripts/backfill-sessions.mjs && \
+    ln -s /app/packages/analytics/scripts/backfill-sessions.mjs /usr/local/bin/backfill-sessions
+
 RUN mkdir -p ./apps/web/data && chown -R tidemeter:tidemeter ./apps/web/data
 
 USER tidemeter

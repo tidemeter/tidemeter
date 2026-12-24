@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS tidemeter_analytics.page_events (
     session_id String,
     visitor_id String,
     timestamp DateTime('UTC'),
+    millisecond UInt16 DEFAULT 0,
     event_name LowCardinality(String) DEFAULT 'pageview',
     url_path String DEFAULT '/',
     url_query String DEFAULT '',

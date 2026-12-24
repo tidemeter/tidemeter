@@ -35,6 +35,65 @@ interface ClickHouseConfig {
   password: string;
 }
 
+// Payload uses numeric website IDs. Keep existing UUIDs and the ClickHouse schema intact.
+function websiteUUID(id: string): string {
+  return /^\d+$/.test(id)
+    ? `00000000-0000-0000-0000-${id.padStart(12, "0")}`
+    : id;
+}
+
+function rangeParams(websiteId: string, dateRange: DateRange) {
+  return {
+    websiteId: websiteUUID(websiteId),
+    from: Math.floor(dateRange.from.getTime() / 1000),
+    to: Math.floor(dateRange.to.getTime() / 1000),
+  };
+}
+
+// Read each session once across all flushes. Include the complete 30-minute
+// blocks at both edges before filtering by the actual session start.
+function sessionQuery({ byVisitor = false, allTime = false } = {}) {
+  const range = allTime
+    ? ""
+    : `
+      AND e.timestamp >= toStartOfInterval({from:DateTime}, INTERVAL 30 MINUTE, 'UTC')
+      AND e.timestamp < toStartOfInterval({to:DateTime}, INTERVAL 30 MINUTE, 'UTC') + INTERVAL 30 MINUTE`;
+  const visitor = byVisitor
+    ? "AND e.visitor_id IN ({visitorIds:Array(String)})"
+    : "";
+  return `
+    WITH
+      toInt64(e.timestamp) * 1000 + e.millisecond AS event_ms,
+      (event_ms, e.id) AS event_order
+    SELECT
+      e.session_id AS id,
+      e.visitor_id AS visitor_id,
+      min(e.timestamp) AS started_at,
+      max(e.timestamp) AS ended_at,
+      toUInt32(intDiv(max(event_ms) - min(event_ms), 1000)) AS duration,
+      toUInt32(countIf(e.event_name = 'pageview')) AS pageviews,
+      toUInt32(countIf(e.event_name != 'pageview')) AS events,
+      count() = 1 AS is_bounce,
+      argMin(e.url_path, event_order) AS entry_page,
+      argMax(e.url_path, event_order) AS exit_page,
+      argMin(e.referrer_domain, event_order) AS referrer_domain,
+      argMin(e.utm_source, event_order) AS utm_source,
+      argMin(e.utm_medium, event_order) AS utm_medium,
+      argMin(e.utm_campaign, event_order) AS utm_campaign,
+      argMin(e.country, event_order) AS country,
+      argMin(e.region, event_order) AS region,
+      argMin(e.city, event_order) AS city,
+      argMin(e.browser, event_order) AS browser,
+      argMin(e.os, event_order) AS os,
+      argMin(e.device_type, event_order) AS device_type,
+      argMin(e.screen_size, event_order) AS screen_size
+    FROM page_events AS e
+    WHERE e.website_id = {websiteId:UUID}
+      ${range}
+      ${visitor}
+    GROUP BY e.session_id, e.visitor_id`;
+}
+
 export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
   private client: ClickHouseClient;
   private database: string;
@@ -142,10 +201,11 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     if (events.length === 0) return;
 
     const rows = events.map((e) => ({
-      website_id: e.websiteId,
+      website_id: websiteUUID(e.websiteId),
       session_id: e.sessionId,
       visitor_id: e.visitorId,
       timestamp: Math.floor(e.timestamp.getTime() / 1000),
+      millisecond: e.timestamp.getUTCMilliseconds(),
       event_name: e.eventName,
       url_path: e.urlPath,
       url_query: e.urlQuery || "",
@@ -184,7 +244,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
       values: [
         {
           id: session.id,
-          website_id: session.websiteId,
+          website_id: websiteUUID(session.websiteId),
           visitor_id: session.visitorId,
           started_at: Math.floor(session.startedAt.getTime() / 1000),
           ended_at: Math.floor(session.endedAt.getTime() / 1000),
@@ -232,9 +292,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
           ${eventFilter.clause}
       `,
       query_params: {
-        websiteId,
-        from: Math.floor(dateRange.from.getTime() / 1000),
-        to: Math.floor(dateRange.to.getTime() / 1000),
+        ...rangeParams(websiteId, dateRange),
         ...eventFilter.params,
       },
       format: "JSONEachRow",
@@ -250,20 +308,16 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     const sessionResult = await this.client.query({
       query: `
         SELECT
-          avg(duration) as avg_duration,
-          countIf(is_bounce = 1) / count() as bounce_rate,
-          sum(pageviews) / count() as views_per_visit
-        FROM sessions FINAL
-        WHERE website_id = {websiteId:UUID}
-          AND started_at >= {from:DateTime}
+          avgOrDefault(duration) as avg_duration,
+          avgOrDefault(is_bounce) as bounce_rate,
+          avgOrDefault(pageviews) as views_per_visit
+        FROM (${sessionQuery()})
+        WHERE started_at >= {from:DateTime}
           AND started_at <= {to:DateTime}
-          AND sign = 1
           ${sessionFilter.clause}
       `,
       query_params: {
-        websiteId,
-        from: Math.floor(dateRange.from.getTime() / 1000),
-        to: Math.floor(dateRange.to.getTime() / 1000),
+        ...rangeParams(websiteId, dateRange),
         ...sessionFilter.params,
       },
       format: "JSONEachRow",
@@ -319,9 +373,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
         ORDER BY date
       `,
       query_params: {
-        websiteId,
-        from: Math.floor(dateRange.from.getTime() / 1000),
-        to: Math.floor(dateRange.to.getTime() / 1000),
+        ...rangeParams(websiteId, dateRange),
         ...filter.params,
       },
       format: "JSONEachRow",
@@ -352,7 +404,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
   ): Promise<BreakdownResult> {
     const { websiteId, dateRange, filters } = query;
 
-    // entry_page and exit_page from sessions table
+    // Entry and exit pages use the first and last event of each session.
     if (property === "entry_page" || property === "exit_page") {
       return this.getSessionBreakdown(query, property, limit);
     }
@@ -377,9 +429,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
         LIMIT {limit:UInt32}
       `,
       query_params: {
-        websiteId,
-        from: Math.floor(dateRange.from.getTime() / 1000),
-        to: Math.floor(dateRange.to.getTime() / 1000),
+        ...rangeParams(websiteId, dateRange),
         limit,
         ...filter.params,
       },
@@ -425,11 +475,9 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
           ${property} as value,
           uniq(visitor_id) as visitors,
           count() as session_count
-        FROM sessions FINAL
-        WHERE website_id = {websiteId:UUID}
-          AND started_at >= {from:DateTime}
+        FROM (${sessionQuery()})
+        WHERE started_at >= {from:DateTime}
           AND started_at <= {to:DateTime}
-          AND sign = 1
           AND ${property} != ''
           ${filter.clause}
         GROUP BY value
@@ -437,9 +485,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
         LIMIT {limit:UInt32}
       `,
       query_params: {
-        websiteId,
-        from: Math.floor(dateRange.from.getTime() / 1000),
-        to: Math.floor(dateRange.to.getTime() / 1000),
+        ...rangeParams(websiteId, dateRange),
         limit,
         ...filter.params,
       },
@@ -479,7 +525,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
         WHERE website_id = {websiteId:UUID}
           AND timestamp >= now() - INTERVAL {minutes:UInt32} MINUTE
       `,
-      query_params: { websiteId, minutes },
+      query_params: { websiteId: websiteUUID(websiteId), minutes },
       format: "JSONEachRow",
     });
 
@@ -505,7 +551,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
         WHERE website_id = {websiteId:UUID}
           AND visitor_id = {visitorId:String}
       `,
-      query_params: { websiteId, visitorId },
+      query_params: { websiteId: websiteUUID(websiteId), visitorId },
       format: "JSONEachRow",
     });
     const userIdRows = await userIdResult.json<{ user_id: string }>();
@@ -521,7 +567,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
         WHERE website_id = {websiteId:UUID}
           AND user_id IN ({userIds:Array(String)})
       `,
-      query_params: { websiteId, userIds },
+      query_params: { websiteId: websiteUUID(websiteId), userIds },
       format: "JSONEachRow",
     });
     const linkedRows = await linkedResult.json<{ visitor_id: string }>();
@@ -540,7 +586,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
       table: "visitor_identities",
       values: [
         {
-          website_id: websiteId,
+          website_id: websiteUUID(websiteId),
           visitor_id: visitorId,
           user_id: userId,
           linked_at: Math.floor(Date.now() / 1000),
@@ -558,28 +604,23 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     search?: string,
   ): Promise<VisitorListResult> {
     const offset = (page - 1) * pageSize;
-    const from = Math.floor(dateRange.from.getTime() / 1000);
-    const to = Math.floor(dateRange.to.getTime() / 1000);
 
-    const searchClause = search
-      ? `AND visitor_id LIKE {search:String}`
-      : "";
-    const searchParams: Record<string, unknown> = search
-      ? { search: `%${escapeLikePattern(search)}%` }
-      : {};
+    const searchClause = search ? "AND visitor_id LIKE {search:String}" : "";
+    const params = {
+      ...rangeParams(websiteId, dateRange),
+      ...(search && { search: `%${escapeLikePattern(search)}%` }),
+    };
 
     // Count total distinct visitors
     const totalResult = await this.client.query({
       query: `
         SELECT uniqExact(visitor_id) as total
-        FROM sessions FINAL
-        WHERE website_id = {websiteId:UUID}
-          AND started_at >= {from:DateTime}
+        FROM (${sessionQuery()})
+        WHERE started_at >= {from:DateTime}
           AND started_at <= {to:DateTime}
-          AND sign = 1
           ${searchClause}
       `,
-      query_params: { websiteId, from, to, ...searchParams },
+      query_params: params,
       format: "JSONEachRow",
     });
     const totalRows = await totalResult.json<{ total: string }>();
@@ -596,23 +637,21 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
           sum(pageviews) as total_pageviews,
           sum(events) as total_events,
           avg(duration) as avg_duration,
-          anyLast(country) as last_country,
-          anyLast(city) as last_city,
+          argMax(country, started_at) as last_country,
+          argMax(city, started_at) as last_city,
           groupUniqArray(device_type) as devices,
           groupUniqArray(browser) as browsers,
           groupUniqArray(os) as operating_systems
-        FROM sessions FINAL
-        WHERE website_id = {websiteId:UUID}
-          AND started_at >= {from:DateTime}
+        FROM (${sessionQuery()})
+        WHERE started_at >= {from:DateTime}
           AND started_at <= {to:DateTime}
-          AND sign = 1
           ${searchClause}
         GROUP BY visitor_id
         ORDER BY max(ended_at) DESC
         LIMIT {pageSize:UInt32}
         OFFSET {offset:UInt32}
       `,
-      query_params: { websiteId, from, to, pageSize, offset, ...searchParams },
+      query_params: { ...params, pageSize, offset },
       format: "JSONEachRow",
     });
 
@@ -642,7 +681,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
           WHERE website_id = {websiteId:UUID}
             AND visitor_id IN ({visitorIds:Array(String)})
         `,
-        query_params: { websiteId, visitorIds },
+        query_params: { websiteId: websiteUUID(websiteId), visitorIds },
         format: "JSONEachRow",
       });
       const identityRows = await identityResult.json<{
@@ -679,8 +718,8 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     dateRange: DateRange,
   ): Promise<VisitorProfileResult | null> {
     const visitorIds = await this.resolveVisitorIds(websiteId, visitorId);
-    const from = Math.floor(dateRange.from.getTime() / 1000);
-    const to = Math.floor(dateRange.to.getTime() / 1000);
+
+    const visitorParams = { websiteId: websiteUUID(websiteId), visitorIds };
 
     // Aggregated visitor summary from sessions
     const summaryResult = await this.client.query({
@@ -692,17 +731,14 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
           sum(pageviews) as total_pageviews,
           sum(events) as total_events,
           avg(duration) as avg_duration,
-          anyLast(country) as last_country,
-          anyLast(city) as last_city,
+          argMax(country, started_at) as last_country,
+          argMax(city, started_at) as last_city,
           groupUniqArray(device_type) as devices,
           groupUniqArray(browser) as browsers,
           groupUniqArray(os) as operating_systems
-        FROM sessions FINAL
-        WHERE website_id = {websiteId:UUID}
-          AND visitor_id IN ({visitorIds:Array(String)})
-          AND sign = 1
+        FROM (${sessionQuery({ byVisitor: true, allTime: true })})
       `,
-      query_params: { websiteId, visitorIds },
+      query_params: visitorParams,
       format: "JSONEachRow",
     });
 
@@ -733,7 +769,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
           AND visitor_id IN ({visitorIds:Array(String)})
         LIMIT 1
       `,
-      query_params: { websiteId, visitorIds },
+      query_params: visitorParams,
       format: "JSONEachRow",
     });
     const identityRows = await identityResult.json<{ user_id: string }>();
@@ -764,14 +800,11 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
           screen_size,
           count() as session_count,
           max(ended_at) as last_seen
-        FROM sessions FINAL
-        WHERE website_id = {websiteId:UUID}
-          AND visitor_id IN ({visitorIds:Array(String)})
-          AND sign = 1
+        FROM (${sessionQuery({ byVisitor: true, allTime: true })})
         GROUP BY device_type, browser, os, screen_size
         ORDER BY session_count DESC
       `,
-      query_params: { websiteId, visitorIds },
+      query_params: visitorParams,
       format: "JSONEachRow",
     });
 
@@ -807,7 +840,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
           AND timestamp <= {to:DateTime}
         GROUP BY day_of_week, hour
       `,
-      query_params: { websiteId, visitorIds, from, to },
+      query_params: { ...rangeParams(websiteId, dateRange), visitorIds },
       format: "JSONEachRow",
     });
 
@@ -844,23 +877,18 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     limit = 50,
   ): Promise<VisitorSession[]> {
     const visitorIds = await this.resolveVisitorIds(websiteId, visitorId);
-    const from = Math.floor(dateRange.from.getTime() / 1000);
-    const to = Math.floor(dateRange.to.getTime() / 1000);
 
     // Fetch sessions
     const sessionsResult = await this.client.query({
       query: `
         SELECT *
-        FROM sessions FINAL
-        WHERE website_id = {websiteId:UUID}
-          AND visitor_id IN ({visitorIds:Array(String)})
-          AND started_at >= {from:DateTime}
+        FROM (${sessionQuery({ byVisitor: true })})
+        WHERE started_at >= {from:DateTime}
           AND started_at <= {to:DateTime}
-          AND sign = 1
         ORDER BY started_at DESC
         LIMIT {limit:UInt32}
       `,
-      query_params: { websiteId, visitorIds, from, to, limit },
+      query_params: { ...rangeParams(websiteId, dateRange), visitorIds, limit },
       format: "JSONEachRow",
     });
 
@@ -901,9 +929,9 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
         FROM page_events
         WHERE website_id = {websiteId:UUID}
           AND session_id IN ({sessionIds:Array(String)})
-        ORDER BY timestamp ASC
+        ORDER BY timestamp ASC, millisecond ASC, id ASC
       `,
-      query_params: { websiteId, sessionIds },
+      query_params: { websiteId: websiteUUID(websiteId), sessionIds },
       format: "JSONEachRow",
     });
 
@@ -1042,9 +1070,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
         ORDER BY level
       `,
       query_params: {
-        websiteId,
-        from: Math.floor(dateRange.from.getTime() / 1000),
-        to: Math.floor(dateRange.to.getTime() / 1000),
+        ...rangeParams(websiteId, dateRange),
         ...filter.params,
         ...stepParams,
       },
@@ -1161,9 +1187,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
         ORDER BY cohort_start, period_offset
       `,
       query_params: {
-        websiteId,
-        from: Math.floor(dateRange.from.getTime() / 1000),
-        to: Math.floor(dateRange.to.getTime() / 1000),
+        ...rangeParams(websiteId, dateRange),
         ...filter.params,
       },
       format: "JSONEachRow",

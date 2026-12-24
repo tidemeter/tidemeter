@@ -1,4 +1,5 @@
 import { drizzle } from "drizzle-orm/postgres-js";
+import type { PgColumn } from "drizzle-orm/pg-core";
 import postgres from "postgres";
 import {
   eq,
@@ -17,10 +18,6 @@ import {
 } from "drizzle-orm";
 import { pageEvents, sessions, visitorIdentities } from "../schema/tables.js";
 
-/** Escape LIKE wildcard characters so user input is treated literally. */
-function escapeLike(value: string): string {
-  return value.replace(/[%_\\]/g, "\\$&");
-}
 import type {
   AnalyticsRepository,
   PageEvent,
@@ -49,6 +46,87 @@ import type {
   RetentionCohort,
   CohortGranularity,
 } from "../types.js";
+
+/** Escape LIKE wildcard characters so user input is treated literally. */
+function escapeLike(value: string): string {
+  return value.replace(/[%_\\]/g, "\\$&");
+}
+
+/** Summarize only the events in this flush. A session can span many flushes. */
+export function summarizeSessions(events: PageEvent[]): Session[] {
+  const groups = new Map<string, PageEvent[]>();
+  for (const event of events) {
+    const group = groups.get(event.sessionId);
+    if (group) group.push(event);
+    else groups.set(event.sessionId, [event]);
+  }
+
+  return Array.from(groups.values(), (group) => {
+    group.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+    const first = group[0];
+    const last = group[group.length - 1];
+    const durationMs = last.timestamp.getTime() - first.timestamp.getTime();
+    const pageviews = group.filter((e) => e.eventName === "pageview").length;
+    return {
+      id: first.sessionId,
+      websiteId: first.websiteId,
+      visitorId: first.visitorId,
+      startedAt: first.timestamp,
+      endedAt: last.timestamp,
+      duration: Math.floor(durationMs / 1000),
+      entryPage: first.urlPath,
+      exitPage: last.urlPath,
+      pageviews,
+      events: group.length - pageviews,
+      isBounce: group.length === 1,
+      referrerDomain: first.referrerDomain,
+      referrerPath: first.referrerPath,
+      utmSource: first.utmSource,
+      utmMedium: first.utmMedium,
+      utmCampaign: first.utmCampaign,
+      country: first.country,
+      region: first.region,
+      city: first.city,
+      browser: first.browser,
+      os: first.os,
+      deviceType: first.deviceType,
+      screenSize: first.screenSize,
+    };
+  });
+}
+
+// A late batch can contain the true first event, including its attribution.
+function fromFirstEvent(column: PgColumn) {
+  return sql`CASE WHEN excluded.started_at < ${sessions.startedAt}
+    THEN excluded.${sql.identifier(column.name)} ELSE ${column} END`;
+}
+
+const sessionStart = sql`LEAST(${sessions.startedAt}, excluded.started_at)`;
+const sessionEnd = sql`GREATEST(${sessions.endedAt}, excluded.ended_at)`;
+const sessionUpdates = {
+  startedAt: sessionStart,
+  endedAt: sessionEnd,
+  duration: sql`FLOOR(EXTRACT(EPOCH FROM ${sessionEnd} - ${sessionStart}))`,
+  pageviews: sql`${sessions.pageviews} + excluded.pageviews`,
+  events: sql`${sessions.events} + excluded.events`,
+  // A conflict means the visit already had at least one event.
+  isBounce: false,
+  exitPage: sql`CASE WHEN excluded.ended_at >= ${sessions.endedAt}
+    THEN excluded.exit_page ELSE ${sessions.exitPage} END`,
+  entryPage: fromFirstEvent(sessions.entryPage),
+  referrerDomain: fromFirstEvent(sessions.referrerDomain),
+  referrerPath: fromFirstEvent(sessions.referrerPath),
+  utmSource: fromFirstEvent(sessions.utmSource),
+  utmMedium: fromFirstEvent(sessions.utmMedium),
+  utmCampaign: fromFirstEvent(sessions.utmCampaign),
+  country: fromFirstEvent(sessions.country),
+  region: fromFirstEvent(sessions.region),
+  city: fromFirstEvent(sessions.city),
+  browser: fromFirstEvent(sessions.browser),
+  os: fromFirstEvent(sessions.os),
+  deviceType: fromFirstEvent(sessions.deviceType),
+  screenSize: fromFirstEvent(sessions.screenSize),
+};
 
 export class PostgresAnalyticsRepository implements AnalyticsRepository {
   private client: ReturnType<typeof postgres>;
@@ -145,43 +223,42 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
   }
 
   async insertEvent(event: PageEvent): Promise<void> {
-    await this.db.insert(pageEvents).values(this.mapEventToRow(event));
+    await this.insertEvents([event]);
   }
 
   async insertEvents(events: PageEvent[]): Promise<void> {
     if (events.length === 0) return;
     const rows = events.map((e) => this.mapEventToRow(e));
-    await this.db.insert(pageEvents).values(rows);
+    // Take session row locks in the same order across concurrent flushes.
+    const summaries = summarizeSessions(events).sort((a, b) =>
+      a.id.localeCompare(b.id),
+    );
+
+    // A retry can contain up to 10,000 events. Bound the number of bind
+    // parameters per statement, but commit or roll back the entire flush.
+    const batchSize = 1000;
+    await this.db.transaction(async (tx) => {
+      for (let i = 0; i < rows.length; i += batchSize) {
+        await tx.insert(pageEvents).values(rows.slice(i, i + batchSize));
+      }
+      for (let i = 0; i < summaries.length; i += batchSize) {
+        await tx
+          .insert(sessions)
+          .values(summaries.slice(i, i + batchSize))
+          .onConflictDoUpdate({
+            target: sessions.id,
+            set: sessionUpdates,
+            setWhere: sql`${sessions.websiteId} = excluded.website_id
+              AND ${sessions.visitorId} = excluded.visitor_id`,
+          });
+      }
+    });
   }
 
   async upsertSession(session: Session): Promise<void> {
     await this.db
       .insert(sessions)
-      .values({
-        id: session.id,
-        websiteId: session.websiteId,
-        visitorId: session.visitorId,
-        startedAt: session.startedAt,
-        endedAt: session.endedAt,
-        duration: session.duration,
-        entryPage: session.entryPage,
-        exitPage: session.exitPage,
-        pageviews: session.pageviews,
-        events: session.events,
-        isBounce: session.isBounce,
-        referrerDomain: session.referrerDomain,
-        referrerPath: session.referrerPath,
-        utmSource: session.utmSource,
-        utmMedium: session.utmMedium,
-        utmCampaign: session.utmCampaign,
-        country: session.country,
-        region: session.region,
-        city: session.city,
-        browser: session.browser,
-        os: session.os,
-        deviceType: session.deviceType,
-        screenSize: session.screenSize,
-      })
+      .values(session)
       .onConflictDoUpdate({
         target: sessions.id,
         set: {

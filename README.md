@@ -179,6 +179,7 @@ TideMeter is a **Turborepo monorepo** with a clear separation between the applic
 
 - **Dual database design** — PayloadCMS manages application data (users, sites, settings) in PostgreSQL; analytics events are stored in a separate database that can be PostgreSQL, ClickHouse, or SQLite.
 - **Repository pattern** — the `@tidemeter/analytics` package defines an `AnalyticsRepository` interface with swappable adapters (`postgres`, `clickhouse`), selected at runtime via the `ANALYTICS_DB_TYPE` env var.
+- **Sessions** — PostgreSQL saves events and updates session totals in the same transaction. ClickHouse calculates sessions from stored events when you open a report.
 - **Tracker** — `@tidemeter/tracker` compiles to a single `t.js` file via Rollup, served as a static asset.
 
 ## Configuration
@@ -280,6 +281,32 @@ Docker’s built-in health check calls `/api/health` and triggers initialization
 > **No tables right after deploy?** That's expected for a few seconds. Migrations don't run at process start — they run on the **first request** that touches Payload. If you `kubectl apply` and immediately inspect the DB, it will be empty until the readiness probe hits `/api/health` (or you `curl` it yourself). Once the pod reports `Ready`, the schema is in place. If tables still don't appear, check pod logs for `[payload:onInit]` errors and verify the `DATABASE_URL` role has `CREATE` privileges.
 
 > The first probe after a fresh pod start can take longer than usual (especially with `DEMO_MODE=true`, which generates ~1500 analytics events). The Helm/Kustomize manifests in `cluster/apps/tidemeter/` use a `startupProbe` to give init enough time.
+
+### Recover missing historical sessions (PostgreSQL)
+
+**One-time upgrade step for missing PostgreSQL history only.** This applies to visits collected by affected releases through v0.1.22. The release containing the fix for [#29](https://github.com/tidemeter/tidemeter/issues/29) and later releases record new sessions automatically. Skip this step for fresh installations or if you already restored your history.
+
+**ClickHouse** calculates sessions from stored events, so you don't need `backfill-sessions`. Events that v0.1.22 never stored in ClickHouse cannot be recovered.
+
+Upgrade all app instances first. Wait 30 minutes for the last affected session block to close. Choose a quiet period on large installations because recovery scans historical events.
+
+**Inside the updated TideMeter app container**, run this command once.
+
+```sh
+backfill-sessions
+```
+
+From the Docker host, use `docker exec tidemeter backfill-sessions` instead. Replace `tidemeter` with the app container name or ID.
+
+**On a standalone server**, run the bundled script from the deployment directory with the app's environment loaded.
+
+```sh
+node packages/analytics/scripts/backfill-sessions.mjs
+```
+
+Both commands use `ANALYTICS_DATABASE_URL` or fall back to `DATABASE_URL`. They take no credentials on the command line and report the number of sessions restored. No repository checkout is required.
+
+For direct PostgreSQL access, you can also run the bundled `packages/analytics/scripts/backfill-sessions.sql` in a SQL editor connected to the analytics database. Choose one method. Recovery skips complete sessions and the current 30-minute block. No recurring job is needed.
 
 ### Adding a schema change (production)
 
