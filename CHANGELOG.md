@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.23](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.22...tidemeter-v0.1.23) (2026-12-24)
+
+
+### Bug Fixes
+
+* restore session analytics for postgre and clickhouse ([#29](https://github.com/tidemeter/tidemeter/issues/29)) ([d8fd33c](https://github.com/tidemeter/tidemeter/commit/d8fd33c035d329755aa66811b359e02d2d91001a))
+
 ## [0.1.22](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.21...tidemeter-v0.1.22) (2026-12-18)
 
 
