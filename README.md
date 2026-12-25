@@ -84,7 +84,7 @@ When the [health check](http://localhost:3700/api/health) shows `"status":"ok"`,
 
 1. Open [localhost:3700/admin](http://localhost:3700/admin) to create the first admin account. You don't need an email server.
 2. Go to the [dashboard](http://localhost:3700) and select **Add Website**. Enter a hostname such as `localhost` for a local test or `example.com` for a live site.
-3. Open the site's **Settings → Tracking Code** and copy the script into the `<head>` of your website.
+3. Select your site in the sidebar, open **Website Settings → Tracking Code**, and copy the script into the `<head>` of your website.
 
 The tracking code includes your site's public Website ID and your server address. For a live website, [deploy TideMeter over HTTPS](#deployment) so visitors' browsers can reach it.
 

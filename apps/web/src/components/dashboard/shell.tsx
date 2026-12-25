@@ -416,15 +416,13 @@ export function DashboardShell({
                 <RetentionIcon />
                 Retention
               </SidebarItem>
-              {isDemoMode && (
-                <SidebarItem
-                  href={`/${websiteId}/settings`}
-                  active={pathname === `/${websiteId}/settings`}
-                >
-                  <CodeIcon />
-                  Website Settings
-                </SidebarItem>
-              )}
+              <SidebarItem
+                href={`/${websiteId}/settings`}
+                active={pathname === `/${websiteId}/settings`}
+              >
+                <CodeIcon />
+                Website Settings
+              </SidebarItem>
             </>
           ) : (
             <div
@@ -448,7 +446,7 @@ export function DashboardShell({
 
           <SidebarItem href="/settings" active={isSettings}>
             <SettingsIcon />
-            {isDemoMode ? "Account Settings" : "Settings"}
+            Account Settings
           </SidebarItem>
         </div>
       </Sidebar>
