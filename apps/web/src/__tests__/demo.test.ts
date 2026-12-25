@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const payload = vi.hoisted(() => ({
   auth: vi.fn(),
   find: vi.fn(),
+  findByID: vi.fn(),
   delete: vi.fn(),
 }));
 const refreshDemoDates = vi.hoisted(() => vi.fn());
@@ -12,7 +13,11 @@ vi.mock("payload", () => ({ getPayload: () => payload }));
 vi.mock("@payload-config", () => ({ default: {} }));
 vi.mock("next/headers", () => ({ headers: () => new Headers() }));
 
-import { PATCH, DELETE } from "@/app/api/dashboard/websites/[publicId]/route";
+import {
+  DELETE,
+  GET,
+  PATCH,
+} from "@/app/api/dashboard/websites/[publicId]/route";
 import { POST } from "@/app/api/dashboard/websites/[publicId]/funnels/route";
 import { requireWebsiteAccess } from "@/lib/auth";
 import { getDashboard } from "@/lib/dashboard";
@@ -117,6 +122,29 @@ describe("public demo", () => {
         error: { status: 403 },
       });
     }
+  });
+
+  it("keeps owner settings and the visitor's IP out of the demo API", async () => {
+    payload.findByID.mockResolvedValue({
+      ...sample,
+      name: "Demo Website",
+      shareId: "private-link",
+      excludedIps: "192.0.2.1",
+      allowedEventProperties: "privateProperty",
+    });
+    const request = new NextRequest(
+      `https://demo.test/api/dashboard/websites/${sample.publicId}`,
+      { headers: { "x-forwarded-for": "203.0.113.12" } },
+    );
+    const response = await GET(request, {
+      params: Promise.resolve({ publicId: sample.publicId }),
+    });
+    expect(await response.json()).toEqual({
+      name: "Demo Website",
+      domain: DEMO_DOMAIN,
+      shareId: null,
+      canDeleteHistory: false,
+    });
   });
 
   it("never uses an admin as the public demo user", async () => {

@@ -33,20 +33,39 @@ interface WebsiteData extends Partial<PrivacySettings> {
   shareId?: string | null;
 }
 
+// Keep the public preview independent of the site's private settings.
+const demoSettings = {
+  name: "Demo Website",
+  domain: "demo.example.com",
+  privacy: {
+    excludedQueryParams: "invite, preview",
+    urlMasks: "/orders/:id\n/teams/:team/projects/:id",
+    allowedEventProperties: "plan, button, amount",
+    excludedIps: "192.0.2.42\n198.51.100.0/24",
+  },
+  currentIp: "203.0.113.7",
+  shareId: "example",
+  deleteBefore: "2025-01-01",
+};
+
 export function WebsiteSettings({
   publicId,
-  isReadOnly,
+  isReadOnly: readOnly,
   isDemo,
 }: WebsiteSettingsProps) {
   const router = useRouter();
+  const isReadOnly = isDemo || readOnly;
+  const preview = isDemo ? demoSettings : undefined;
   const [copied, setCopied] = useState(false);
-  const [name, setName] = useState("");
-  const [domain, setDomain] = useState("");
-  const [privacy, setPrivacy] = useState<PrivacySettings>();
+  const [name, setName] = useState(preview?.name ?? "");
+  const [domain, setDomain] = useState(preview?.domain ?? "");
+  const [privacy, setPrivacy] = useState<PrivacySettings | undefined>(
+    preview?.privacy,
+  );
   const savedSettings = useRef<Record<string, string | null>>({});
   const [defaultProperties, setDefaultProperties] = useState("");
-  const [currentIp, setCurrentIp] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [currentIp, setCurrentIp] = useState(preview?.currentIp ?? null);
+  const [loading, setLoading] = useState(!isDemo);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -56,10 +75,12 @@ export function WebsiteSettings({
     text: string;
   } | null>(null);
   const [fetchError, setFetchError] = useState("");
-  const [shareId, setShareId] = useState<string | null>(null);
+  const [shareId, setShareId] = useState(preview?.shareId ?? null);
   const [togglingShare, setTogglingShare] = useState(false);
 
   useEffect(() => {
+    if (isDemo) return;
+
     async function load() {
       try {
         const res = await fetch(`/api/dashboard/websites/${publicId}`, {
@@ -97,7 +118,7 @@ export function WebsiteSettings({
       }
     }
     load();
-  }, [publicId]);
+  }, [isDemo, publicId]);
 
   // The public tracking id goes into the snippet and dashboard URLs and keys
   // the publicId-based dashboard API.
@@ -107,6 +128,8 @@ export function WebsiteSettings({
       ? window.location.origin
       : "";
   const trackingSnippet = `<script defer data-website-id="${publicId}" src="${origin}/t.js"></script>`;
+  const shareUrl = shareId ? `${origin}/share/${shareId}` : null;
+  const canDelete = canDeleteHistory && !isReadOnly;
 
   function handleCopy() {
     navigator.clipboard.writeText(trackingSnippet);
@@ -154,6 +177,7 @@ export function WebsiteSettings({
   }
 
   async function handleDelete() {
+    if (!canDelete) return;
     if (!confirmDelete) {
       setConfirmDelete(true);
       return;
@@ -224,9 +248,11 @@ export function WebsiteSettings({
             Website Settings
           </h1>
           <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            {isReadOnly
-              ? "Website settings are read-only."
-              : "Configure tracking for this website"}
+            {isDemo
+              ? "Read-only demo. Privacy rules, IP addresses and the sharing link are examples."
+              : isReadOnly
+                ? "Website settings are read-only."
+                : "Configure tracking for this website"}
           </p>
         </div>
       </div>
@@ -283,13 +309,13 @@ export function WebsiteSettings({
                 placeholder="example.com"
               />
             </div>
-            {!isReadOnly && privacy && (
+            {privacy && (isDemo || !isReadOnly) && (
               <WebsitePrivacyFields
                 privacy={privacy}
                 onChange={setPrivacy}
                 defaultProperties={defaultProperties}
                 currentIp={currentIp}
-                disabled={saving}
+                disabled={isReadOnly || saving}
               />
             )}
             <div className="flex justify-end">
@@ -352,22 +378,20 @@ export function WebsiteSettings({
           <p className="mb-3 text-sm text-gray-600 dark:text-gray-300">
             Share a read-only view of your analytics with anyone.
           </p>
-          {shareId ? (
+          {shareUrl ? (
             <div className="space-y-3">
               <div className="flex items-center gap-2">
                 <input
+                  aria-label="Public dashboard link"
                   readOnly
-                  value={`${typeof window !== "undefined" ? window.location.origin : ""}/share/${shareId}`}
+                  value={shareUrl}
                   className="block w-full rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-800 dark:text-white"
                 />
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => {
-                    navigator.clipboard.writeText(
-                      `${window.location.origin}/share/${shareId}`,
-                    );
-                  }}
+                  disabled={isDemo}
+                  onClick={() => navigator.clipboard.writeText(shareUrl)}
                 >
                   Copy
                 </Button>
@@ -441,8 +465,8 @@ export function WebsiteSettings({
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {canDeleteHistory && !isReadOnly && (
-            <DeleteHistory publicId={publicId} />
+          {(isDemo || canDelete) && (
+            <DeleteHistory publicId={publicId} isDemo={isDemo} />
           )}
           <div className="flex items-center justify-between">
             <div>
@@ -466,7 +490,7 @@ export function WebsiteSettings({
               <Button
                 variant="danger"
                 onClick={handleDelete}
-                disabled={!canDeleteHistory || deleting}
+                disabled={!canDelete || deleting}
               >
                 {deleting
                   ? "Deleting…"
@@ -492,12 +516,19 @@ export function WebsiteSettings({
   );
 }
 
-function DeleteHistory({ publicId }: { publicId: string }) {
-  const [before, setBefore] = useState("");
+function DeleteHistory({
+  publicId,
+  isDemo,
+}: {
+  publicId: string;
+  isDemo: boolean;
+}) {
+  const [before, setBefore] = useState(isDemo ? demoSettings.deleteBefore : "");
   const [pending, setPending] = useState(false);
   const [status, setStatus] = useState("");
 
   async function remove() {
+    if (isDemo) return;
     if (
       !window.confirm(
         `Permanently delete this site's events, sessions and identity links before ${before} at 00:00 UTC? This cannot be undone.`,
@@ -545,14 +576,14 @@ function DeleteHistory({ publicId }: { publicId: string }) {
           max={new Date().toISOString().slice(0, 10)}
           value={before}
           onChange={(e) => setBefore(e.target.value)}
-          disabled={pending}
+          disabled={isDemo || pending}
           className="rounded-lg border border-gray-200 px-3 py-2 dark:border-gray-700 dark:bg-gray-800"
         />
         <Button
           type="button"
           variant="danger"
           onClick={remove}
-          disabled={!before || pending}
+          disabled={isDemo || !before || pending}
         >
           {pending ? "Deleting…" : "Delete history"}
         </Button>

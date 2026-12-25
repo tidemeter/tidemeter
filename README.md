@@ -151,6 +151,8 @@ docker compose -f docker/docker-compose.yml -f docker/docker-compose.demo.yml up
 
 Open the [local dashboard](http://localhost:3700) to explore **Demo Website** (`demo.example.com`). It has 1,500 simulated events across 90 days, including locations, campaigns, returning visitors and three funnels. The first visit each day brings the sample dates up to date, even after a long break. Select **Websites → Add Website** to preview setup.
 
+Open **Website Settings** to preview collection privacy, public sharing and history deletion. The demo uses example rules, IP addresses and a sample sharing link. All controls are read-only.
+
 ### ClickHouse mode
 
 To store analytics in ClickHouse, start the stack with the ClickHouse overlay. PostgreSQL still stores accounts, teams, and site settings. Switching storage engines doesn't move existing events.
