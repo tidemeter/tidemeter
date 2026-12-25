@@ -98,7 +98,7 @@ The tracker records pageviews automatically, including route changes in single-p
 window.tidemeter?.track("signup", { plan: "pro" });
 ```
 
-In **Funnels**, add the page paths `/pricing` and `/signup`, then the event `signup`. You'll see how many people reached each step and where they left.
+In **Funnels**, add the page paths `/pricing` and `/signup`, then the event `signup`. Overall conversion is the share of visitors who viewed `/pricing` and then completed both remaining steps in order. Only pageviews count toward URL steps.
 
 <details>
 <summary>Tracking script options</summary>

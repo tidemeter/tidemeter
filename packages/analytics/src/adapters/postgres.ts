@@ -40,10 +40,10 @@ import type {
   VisitorProfileResult,
   FunnelQuery,
   FunnelResult,
-  FunnelStepResult,
   RetentionQuery,
   RetentionResult,
 } from "../types.js";
+import { buildFunnelResult } from "../funnel.ts";
 import { buildRetention, type RetentionRow } from "../retention.ts";
 
 /** Escape LIKE wildcard characters so user input is treated literally. */
@@ -927,102 +927,36 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
   async getFunnelResult(query: FunnelQuery): Promise<FunnelResult> {
     const { websiteId, dateRange, steps, filters } = query;
 
-    if (steps.length < 2) {
-      return {
-        totalVisitors: 0,
-        convertedVisitors: 0,
-        overallConversionRate: 0,
-        steps: [],
-      };
-    }
+    if (steps.length < 2) return buildFunnelResult([], []);
 
-    // Build a match condition for each step
-    const stepConditions = steps.map((step) => {
-      const column =
-        step.matchType === "event_name" ? "event_name" : "url_path";
-      switch (step.matchOperator) {
-        case "contains":
-          return `${column} LIKE '%' || $\{step.matchValue} || '%'`;
-        case "starts_with":
-          return `${column} LIKE $\{step.matchValue} || '%'`;
-        default:
-          return `${column} = $\{step.matchValue}`;
-      }
-    });
-
-    // Use raw SQL for the funnel query — finds visitors who completed steps in order
-    // Strategy: For each visitor, get ordered events, then check sequential step completion
-    const filterConditions = this.buildEventFilters(filters);
-    const baseWhere = and(
-      eq(pageEvents.websiteId, websiteId),
-      gte(pageEvents.timestamp, dateRange.from),
-      lte(pageEvents.timestamp, dateRange.to),
-      ...filterConditions,
-    );
-
-    // Get all matching events per visitor, ordered by timestamp
-    // Then check funnel progression in application code for correctness
     const events = await this.db
       .select({
         visitorId: pageEvents.visitorId,
         eventName: pageEvents.eventName,
         urlPath: pageEvents.urlPath,
-        timestamp: pageEvents.timestamp,
       })
       .from(pageEvents)
-      .where(baseWhere)
+      .where(
+        and(
+          eq(pageEvents.websiteId, websiteId),
+          gte(pageEvents.timestamp, dateRange.from),
+          lte(pageEvents.timestamp, dateRange.to),
+          ...this.buildEventFilters(filters),
+        ),
+      )
       .orderBy(asc(pageEvents.timestamp));
 
-    // Group events by visitor
-    const visitorEvents = new Map<
-      string,
-      { eventName: string; urlPath: string; timestamp: Date }[]
-    >();
-    for (const ev of events) {
-      const list = visitorEvents.get(ev.visitorId) ?? [];
-      list.push(ev);
-      visitorEvents.set(ev.visitorId, list);
+    const counts = new Array<number>(steps.length).fill(0);
+    const nextStep = new Map<string, number>();
+    for (const event of events) {
+      const index = nextStep.get(event.visitorId) ?? 0;
+      const step = steps[index];
+      if (!step || !matchesStep(step, event)) continue;
+
+      counts[index]++;
+      nextStep.set(event.visitorId, index + 1);
     }
-
-    // For each visitor, find how many funnel steps they completed (in order)
-    const stepCounts = new Array<number>(steps.length).fill(0);
-    const totalVisitors = visitorEvents.size;
-
-    for (const [, evList] of visitorEvents) {
-      let stepIdx = 0;
-      for (const ev of evList) {
-        if (stepIdx >= steps.length) break;
-        if (matchesStep(steps[stepIdx], ev)) {
-          stepCounts[stepIdx]++;
-          stepIdx++;
-        }
-      }
-    }
-
-    const stepResults: FunnelStepResult[] = steps.map((step, i) => ({
-      name: step.name,
-      visitors: stepCounts[i],
-      conversionRate:
-        totalVisitors > 0 ? (stepCounts[i] / totalVisitors) * 100 : 0,
-      dropoffRate:
-        i === 0
-          ? totalVisitors > 0
-            ? ((totalVisitors - stepCounts[0]) / totalVisitors) * 100
-            : 0
-          : stepCounts[i - 1] > 0
-            ? ((stepCounts[i - 1] - stepCounts[i]) / stepCounts[i - 1]) * 100
-            : 0,
-    }));
-
-    const convertedVisitors = stepCounts[steps.length - 1] ?? 0;
-
-    return {
-      totalVisitors,
-      convertedVisitors,
-      overallConversionRate:
-        totalVisitors > 0 ? (convertedVisitors / totalVisitors) * 100 : 0,
-      steps: stepResults,
-    };
+    return buildFunnelResult(steps, counts);
   }
 
   // ── Retention / Cohort Analysis ───────────────────────────────────
@@ -1109,6 +1043,9 @@ function matchesStep(
   step: FunnelQuery["steps"][number],
   event: { eventName: string; urlPath: string },
 ): boolean {
+  if (step.matchType === "url_path" && event.eventName !== "pageview") {
+    return false;
+  }
   const field =
     step.matchType === "event_name" ? event.eventName : event.urlPath;
   switch (step.matchOperator) {

@@ -2,7 +2,8 @@ import { randomInt, randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { summarizeSessions } from "../adapters/postgres";
 import { createAnalyticsRepository } from "../factory";
-import type { PageEvent } from "../types";
+import { buildFunnelResult } from "../funnel";
+import type { FunnelStepDefinition, PageEvent } from "../types";
 
 const start = Date.parse("2026-01-01T10:00:00Z");
 const dateRange = { from: new Date(start), to: new Date(start + 60_000) };
@@ -84,6 +85,49 @@ describe("session summaries", () => {
   });
 });
 
+const funnelSteps: FunnelStepDefinition[] = [
+  {
+    name: "Pricing",
+    matchType: "url_path",
+    matchOperator: "equals",
+    matchValue: "/pricing",
+  },
+  {
+    name: "Registration",
+    matchType: "url_path",
+    matchOperator: "starts_with",
+    matchValue: "/register",
+  },
+  {
+    name: "Completed signup",
+    matchType: "event_name",
+    matchOperator: "equals",
+    matchValue: "signup",
+  },
+];
+
+it("uses entrants for conversion and the previous step for drop-off", () => {
+  const result = buildFunnelResult(funnelSteps, [4, 3, 1]);
+  expect(result.steps.map((step) => step.conversionRate)).toEqual([
+    100, 75, 25,
+  ]);
+  expect(result.steps.map((step) => step.dropoffRate)).toEqual([
+    0,
+    25,
+    (2 / 3) * 100,
+  ]);
+  expect(result.overallConversionRate).toBe(25);
+});
+
+it("returns zero rates when nobody enters the funnel", () => {
+  const result = buildFunnelResult(funnelSteps, [0, 0, 0]);
+  expect(result.overallConversionRate).toBe(0);
+  for (const step of result.steps) {
+    expect(step.conversionRate).toBe(0);
+    expect(step.dropoffRate).toBe(0);
+  }
+});
+
 // Opt in with an isolated analytics database initialized with the regular schema.
 const databases = [
   { type: "postgresql", url: process.env.TEST_POSTGRES_URL },
@@ -91,6 +135,41 @@ const databases = [
 ] as const;
 
 for (const { type, url } of databases) {
+  it.skipIf(!url)(
+    `${type} measures funnel conversion from the first pageview step`,
+    async () => {
+      const repo = await createAnalyticsRepository(
+        type === "postgresql" ? { type, url } : { type, clickhouseUrl: url },
+      );
+      const websiteId = randomUUID();
+      const query = { websiteId, dateRange, steps: funnelSteps };
+      const visitors = Array.from({ length: 10 }, (_, i) => ({
+        websiteId,
+        visitorId: String(i),
+        sessionId: randomUUID(),
+      }));
+      try {
+        await repo.insertEvents([
+          ...visitors.map((v) => event(0, "/", v)),
+          ...visitors.slice(0, 4).map((v) => event(1, "/pricing", v)),
+          ...visitors.slice(0, 3).map((v) => event(2, "/register/form", v)),
+          event(3, "/done", { ...visitors[0], eventName: "signup" }),
+          event(4, "/pricing", visitors[0]),
+          // A custom event on a matching path cannot enter or advance the funnel.
+          event(2, "/register/form", { ...visitors[3], eventName: "click" }),
+          event(1, "/pricing", { ...visitors[4], eventName: "click" }),
+        ]);
+        const result = await repo.getFunnelResult(query);
+        expect(result.totalVisitors).toBe(4);
+        expect(result.convertedVisitors).toBe(1);
+        expect(result.overallConversionRate).toBe(25);
+        expect(result.steps.map((step) => step.visitors)).toEqual([4, 3, 1]);
+      } finally {
+        await repo.close();
+      }
+    },
+  );
+
   it.skipIf(!url)(
     `${type} counts only unambiguous accounts across daily visitor IDs`,
     async () => {

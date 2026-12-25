@@ -163,7 +163,7 @@ export interface FunnelStepResult {
 
 /** Full funnel analysis result */
 export interface FunnelResult {
-  totalVisitors: number;
+  totalVisitors: number; // distinct visitors who reached step 1
   convertedVisitors: number;
   overallConversionRate: number;
   steps: FunnelStepResult[];

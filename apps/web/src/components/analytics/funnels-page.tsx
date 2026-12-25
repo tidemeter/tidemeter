@@ -33,14 +33,12 @@ interface FunnelsPageProps {
 function FunnelChart({ data }: { data: FunnelResult }) {
   if (data.steps.length === 0) return null;
 
-  const maxVisitors = data.steps[0]?.visitors || 1;
-
   return (
     <div className="space-y-1">
       {data.steps.map((step, i) => {
-        const barWidth =
-          maxVisitors > 0 ? (step.visitors / maxVisitors) * 100 : 0;
-        const isLast = i === data.steps.length - 1;
+        const nextStep = data.steps[i + 1];
+        const isLast = !nextStep;
+        const dropped = nextStep ? step.visitors - nextStep.visitors : 0;
 
         return (
           <div key={i} className="space-y-1">
@@ -58,7 +56,7 @@ function FunnelChart({ data }: { data: FunnelResult }) {
                         ? "bg-emerald-500/20"
                         : "bg-blue-500/15",
                   )}
-                  style={{ width: `${Math.max(barWidth, 4)}%` }}
+                  style={{ width: `${Math.max(step.conversionRate, 4)}%` }}
                 >
                   <div
                     className={cn(
@@ -86,7 +84,7 @@ function FunnelChart({ data }: { data: FunnelResult }) {
               </span>
             </div>
 
-            {!isLast && (
+            {nextStep && (
               <div className="ml-9 flex items-center gap-2 py-0.5">
                 <svg
                   className="h-3 w-3 text-red-400"
@@ -102,11 +100,9 @@ function FunnelChart({ data }: { data: FunnelResult }) {
                   />
                 </svg>
                 <span className="text-xs text-red-400">
-                  {step.dropoffRate.toFixed(1)}% dropped off{" · "}
-                  {(
-                    data.steps[i].visitors - data.steps[i + 1].visitors
-                  ).toLocaleString()}{" "}
-                  visitors
+                  {nextStep.dropoffRate.toFixed(1)}% dropped off{" · "}
+                  {dropped.toLocaleString()}{" "}
+                  {dropped === 1 ? "visitor" : "visitors"}
                 </span>
               </div>
             )}

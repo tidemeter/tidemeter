@@ -21,10 +21,10 @@ import type {
   JourneyStep,
   FunnelQuery,
   FunnelResult,
-  FunnelStepResult,
   RetentionQuery,
   RetentionResult,
 } from "../types.js";
+import { buildFunnelResult } from "../funnel.ts";
 import { buildRetention, type RetentionRow } from "../retention.ts";
 
 interface ClickHouseConfig {
@@ -992,34 +992,25 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
   async getFunnelResult(query: FunnelQuery): Promise<FunnelResult> {
     const { websiteId, dateRange, steps, filters } = query;
 
-    if (steps.length < 2) {
-      return {
-        totalVisitors: 0,
-        convertedVisitors: 0,
-        overallConversionRate: 0,
-        steps: [],
-      };
-    }
+    if (steps.length < 2) return buildFunnelResult([], []);
 
     const filter = this.buildFilterClause(filters, "page_events");
-
-    // Build per-step match conditions for ClickHouse windowFunnel
-    const stepParams: Record<string, unknown> = {};
+    const stepParams: Record<string, string> = {};
     const stepConditions = steps.map((step, i) => {
-      const column =
-        step.matchType === "event_name" ? "event_name" : "url_path";
       const name = `step_${i}`;
-      switch (step.matchOperator) {
-        case "contains":
-          stepParams[name] = step.matchValue;
-          return `position(${column}, {${name}:String}) > 0`;
-        case "starts_with":
-          stepParams[name] = step.matchValue;
-          return `startsWith(${column}, {${name}:String})`;
-        default:
-          stepParams[name] = step.matchValue;
-          return `${column} = {${name}:String}`;
+      stepParams[name] = step.matchValue;
+      const value = `{${name}:String}`;
+      const column = step.matchType === "url_path" ? "url_path" : "event_name";
+
+      let match = `${column} = ${value}`;
+      if (step.matchOperator === "contains") {
+        match = `position(${column}, ${value}) > 0`;
+      } else if (step.matchOperator === "starts_with") {
+        match = `startsWith(${column}, ${value})`;
       }
+      return step.matchType === "url_path"
+        ? `event_name = 'pageview' AND ${match}`
+        : match;
     });
 
     // Use ClickHouse windowFunnel aggregate function for efficient sequential matching
@@ -1054,52 +1045,15 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
       format: "JSONEachRow",
     });
 
-    const rows = await result.json<{ level: string; visitors: string }>();
-
-    // Build cumulative counts: visitors who reached at least step N
-    const levelCounts = new Map<number, number>();
-    for (const row of rows) {
-      levelCounts.set(Number(row.level), Number(row.visitors));
-    }
-
-    // Total visitors = all who appeared (level >= 0)
-    let totalVisitors = 0;
-    for (const [, count] of levelCounts) {
-      totalVisitors += count;
-    }
-
-    // Cumulative: visitors who reached at least step i
-    const atLeast = new Array<number>(steps.length).fill(0);
-    for (const [level, count] of levelCounts) {
-      for (let i = 0; i < steps.length && i < level; i++) {
-        atLeast[i] += count;
+    const rows = await result.json<{ level: number; visitors: string }>();
+    // A visitor who reached level N counts once toward each of the first N steps.
+    const counts = new Array<number>(steps.length).fill(0);
+    for (const { level, visitors } of rows) {
+      for (let i = 0; i < level; i++) {
+        counts[i] += Number(visitors);
       }
     }
-
-    const stepResults: FunnelStepResult[] = steps.map((step, i) => ({
-      name: step.name,
-      visitors: atLeast[i],
-      conversionRate:
-        totalVisitors > 0 ? (atLeast[i] / totalVisitors) * 100 : 0,
-      dropoffRate:
-        i === 0
-          ? totalVisitors > 0
-            ? ((totalVisitors - atLeast[0]) / totalVisitors) * 100
-            : 0
-          : atLeast[i - 1] > 0
-            ? ((atLeast[i - 1] - atLeast[i]) / atLeast[i - 1]) * 100
-            : 0,
-    }));
-
-    const convertedVisitors = atLeast[steps.length - 1] ?? 0;
-
-    return {
-      totalVisitors,
-      convertedVisitors,
-      overallConversionRate:
-        totalVisitors > 0 ? (convertedVisitors / totalVisitors) * 100 : 0,
-      steps: stepResults,
-    };
+    return buildFunnelResult(steps, counts);
   }
 
   // ── Retention / Cohort Analysis ───────────────────────────────────
