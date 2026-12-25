@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.26](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.25...tidemeter-v0.1.26) (2026-12-25)
+
+
+### Bug Fixes
+
+* show website settings in the sidebar for the selected site ([754a8ec](https://github.com/tidemeter/tidemeter/commit/754a8ec1f49d610a7317f8851d850a5cae86073e))
+
 ## [0.1.25](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.24...tidemeter-v0.1.25) (2026-12-25)
 
 
