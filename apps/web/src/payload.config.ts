@@ -1,11 +1,13 @@
 import { fileURLToPath } from "url";
 import path from "path";
-import { buildConfig } from "payload";
+import { buildConfig, defaultLoggerOptions } from "payload";
 import { postgresAdapter } from "@payloadcms/db-postgres";
 import { lexicalEditor } from "@payloadcms/richtext-lexical";
 import { runMigrations, runClickHouseMigrations } from "@tidemeter/analytics";
 import { buildEmailAdapter } from "./lib/email";
 import { isDemoMode } from "./lib/demo";
+import { trafficExclusions } from "./lib/ingestion/ip";
+import { getSessionSaltSecret, privacyRules } from "./lib/ingestion/privacy";
 import { Users } from "./payload/collections/users";
 import { Websites } from "./payload/collections/websites";
 import { Teams } from "./payload/collections/teams";
@@ -51,10 +53,34 @@ export default buildConfig({
 
   email: buildEmailAdapter(),
 
+  logger: {
+    destination: defaultLoggerOptions,
+    options: {
+      hooks: {
+        logMethod(args, method) {
+          // Drizzle includes the full row in the error message and stack.
+          const [entry] = args;
+          const error =
+            entry && typeof entry === "object" && "err" in entry
+              ? entry.err
+              : entry;
+          if (error instanceof Error && "query" in error && "params" in error) {
+            return method.call(this, "Database query failed");
+          }
+          return method.apply(this, args);
+        },
+      },
+    },
+  },
+
   onInit: async (payload) => {
     if (process.env.NODE_ENV === "production" && !process.env.PAYLOAD_SECRET) {
       throw new Error("PAYLOAD_SECRET must be set in production");
     }
+    // Fail readiness before serving traffic with invalid collection rules.
+    getSessionSaltSecret();
+    privacyRules();
+    trafficExclusions();
 
     // In production, Drizzle "push" is disabled (see db config below) and
     // schema changes are applied via the prodMigrations array. Pass the

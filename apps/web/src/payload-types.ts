@@ -168,6 +168,10 @@ export interface Website {
    * e.g. example.com
    */
   domain: string;
+  excludedIps?: string | null;
+  excludedQueryParams?: string | null;
+  urlMasks?: string | null;
+  allowedEventProperties?: string | null;
   /**
    * IANA timezone (e.g. America/New_York)
    */
@@ -394,6 +398,10 @@ export interface UsersSelect<T extends boolean = true> {
 export interface WebsitesSelect<T extends boolean = true> {
   name?: T;
   domain?: T;
+  excludedIps?: T;
+  excludedQueryParams?: T;
+  urlMasks?: T;
+  allowedEventProperties?: T;
   timezone?: T;
   isActive?: T;
   publicId?: T;

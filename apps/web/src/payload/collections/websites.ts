@@ -184,6 +184,22 @@ export const Websites: CollectionConfig = {
       label: "Domain",
       admin: { description: "e.g. example.com" },
     },
+    // Only the collector and the owner-authorized settings API need these.
+    ...[
+      "excludedIps",
+      "excludedQueryParams",
+      "urlMasks",
+      "allowedEventProperties",
+    ].map((name) => ({
+      name,
+      type: "textarea" as const,
+      hidden: true,
+      access: {
+        create: () => false,
+        read: () => false,
+        update: () => false,
+      },
+    })),
     {
       name: "timezone",
       type: "text",

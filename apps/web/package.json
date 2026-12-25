@@ -22,6 +22,7 @@
     "@payloadcms/richtext-lexical": "^3.97.0",
     "@payloadcms/ui": "^3.97.0",
     "@tidemeter/analytics": "workspace:*",
+    "@tidemeter/tracker": "workspace:*",
     "@tidemeter/ui": "workspace:*",
     "graphql": "^16.15.0",
     "next": "^16.5.3",

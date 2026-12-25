@@ -31,6 +31,7 @@ const site = {
   id: 1,
   domain: "example.com",
   createdBy: 8,
+  excludedIps: "203.0.113.42\n2001:db8:1::/48",
 };
 const ctx = { params: Promise.resolve({ publicId: "first" }) };
 const url = "https://analytics.test/api/dashboard/websites/first";
@@ -184,6 +185,16 @@ it("matches existing mixed-case domains and their subdomains only", async () => 
   expect(mocks.add).toHaveBeenCalledTimes(2);
 });
 
+it("distinguishes invalid privacy configuration from an unknown website", async () => {
+  vi.stubEnv("URL_MASKS", "/orders/*");
+  expect((await collect("first", "192.0.2.1")).status).toBe(500);
+  vi.stubEnv("URL_MASKS", "");
+  mocks.find.mockResolvedValue({ docs: [] });
+  expect((await collect("missing", "192.0.2.1")).status).toBe(403);
+  expect(mocks.add).not.toHaveBeenCalled();
+  expect(mocks.link).not.toHaveBeenCalled();
+});
+
 it("only looks up legacy IDs that fit the website's integer column", async () => {
   mocks.find.mockResolvedValue({ docs: [] });
   expect((await collect("2147483648", "192.0.2.1")).status).toBe(403);
@@ -195,4 +206,64 @@ it("only looks up legacy IDs that fit the website's integer column", async () =>
   mocks.find.mockResolvedValueOnce({ docs: [site] });
   expect((await collect("1234567890123456", "192.0.2.1")).status).toBe(202);
   expect(mocks.add).toHaveBeenCalledOnce();
+});
+
+it("applies exclusions only on the matching website, including cached visits", async () => {
+  expect((await collect("first", "203.0.113.42")).status).toBe(202);
+  await collect("first", "2001:db8:1::5");
+  expect(mocks.find).toHaveBeenCalledOnce();
+  expect(mocks.add).not.toHaveBeenCalled();
+  expect(mocks.link).not.toHaveBeenCalled();
+  mocks.find.mockResolvedValue({
+    docs: [{ ...site, id: 2, excludedIps: null }],
+  });
+  await collect("second", "203.0.113.42");
+  expect(mocks.add).toHaveBeenCalledWith(
+    expect.objectContaining({ websiteId: "2" }),
+  );
+  expect(mocks.link).toHaveBeenCalledOnce();
+});
+
+it("filters incoming events using only the rules for the resolved website", async () => {
+  vi.stubEnv("ALLOWED_EVENT_PROPERTIES", "plan");
+  const custom = {
+    ...site,
+    excludedQueryParams: "preview",
+    urlMasks: "/orders/:id",
+    allowedEventProperties: "amount",
+  };
+  mocks.find.mockResolvedValue({ docs: [custom] });
+  const endpoint = "https://analytics.test/api/collect";
+  const headers = {
+    origin: "https://example.com",
+    "x-forwarded-for": "192.0.2.42, 192.0.2.1",
+  };
+  const send = (websiteId: string) =>
+    POST(
+      new NextRequest(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          websiteId,
+          url: "/orders/123?preview=one&sort=asc",
+          name: "checkout",
+          data: { amount: 10, plan: "pro" },
+          rules: { excludedParams: [], masks: [], properties: ["plan"] },
+        }),
+      }),
+    );
+  expect((await send("first")).status).toBe(202);
+  expect(mocks.add.mock.calls[0][0]).toMatchObject({
+    urlPath: "/orders/:id",
+    urlQuery: "sort=asc",
+    customData: { amount: 10 },
+  });
+  expect(mocks.add.mock.calls[0][0].customData).not.toHaveProperty("plan");
+  mocks.find.mockResolvedValue({ docs: [{ ...site, id: 2 }] });
+  await send("second");
+  expect(mocks.add.mock.calls[1][0]).toMatchObject({
+    urlPath: "/orders/123",
+    urlQuery: "preview=one&sort=asc",
+    customData: { plan: "pro" },
+  });
 });

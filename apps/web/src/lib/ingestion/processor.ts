@@ -1,9 +1,20 @@
+import type { BlockList } from "node:net";
 import { UAParser } from "ua-parser-js";
 import crypto from "crypto";
+import { sanitizeUrl } from "@tidemeter/tracker/privacy";
 import type { PageEvent } from "@tidemeter/analytics";
 import { eventBuffer } from "./buffer";
 import { getAnalyticsRepository } from "@/lib/analytics";
 import { lookupGeo } from "./geoip";
+import {
+  allowedProperties,
+  getSessionSaltSecret,
+  privacyRules,
+  type PrivacyRules,
+} from "./privacy";
+import { normalizeIp, trafficExclusions } from "./ip";
+
+let isExcluded: ReturnType<typeof trafficExclusions>;
 
 interface CollectPayload {
   websiteId: string;
@@ -16,6 +27,8 @@ interface CollectPayload {
   data?: Record<string, string | number | boolean>;
   userId?: string;
   ip: string;
+  excludedIps?: BlockList;
+  rules?: PrivacyRules;
   userAgent: string;
 }
 
@@ -27,21 +40,13 @@ function isBot(userAgent: string): boolean {
   return BOT_PATTERNS.test(userAgent);
 }
 
-function getDailySalt(): string {
-  const today = new Date().toISOString().split("T")[0];
-  const secret = process.env.SESSION_SALT_SECRET;
-  if (!secret && process.env.NODE_ENV === "production") {
-    throw new Error("SESSION_SALT_SECRET must be set in production");
-  }
-  return `${secret || "dev-only-insecure-salt"}-${today}`;
-}
-
 function hashVisitorId(
   websiteId: string,
   ip: string,
   userAgent: string,
+  now: Date,
 ): string {
-  const salt = getDailySalt();
+  const salt = `${getSessionSaltSecret()}-${now.toISOString().slice(0, 10)}`;
   return crypto
     .createHash("sha256")
     .update(`${websiteId}|${ip}|${userAgent}|${salt}`)
@@ -59,64 +64,6 @@ function hashSessionId(visitorId: string, timestamp: Date): string {
     .substring(0, 16);
 }
 
-function parseUrl(url: string): {
-  path: string;
-  query: string;
-  hostname: string;
-} {
-  try {
-    // Handle relative URLs
-    if (url.startsWith("/")) {
-      return {
-        path: url.split("?")[0] || "/",
-        query: url.split("?")[1] || "",
-        hostname: "",
-      };
-    }
-    const parsed = new URL(url);
-    return {
-      path: parsed.pathname,
-      query: parsed.search.replace("?", ""),
-      hostname: parsed.hostname,
-    };
-  } catch {
-    return { path: url, query: "", hostname: "" };
-  }
-}
-
-function parseReferrer(referrer: string): { domain: string; path: string } {
-  if (!referrer) return { domain: "", path: "" };
-  try {
-    const parsed = new URL(referrer);
-    return { domain: parsed.hostname, path: parsed.pathname };
-  } catch {
-    return { domain: "", path: "" };
-  }
-}
-
-function extractUtm(url: string): Record<string, string> {
-  try {
-    const parsed = new URL(
-      url.startsWith("/") ? `http://localhost${url}` : url,
-    );
-    return {
-      utmSource: parsed.searchParams.get("utm_source") || "",
-      utmMedium: parsed.searchParams.get("utm_medium") || "",
-      utmCampaign: parsed.searchParams.get("utm_campaign") || "",
-      utmContent: parsed.searchParams.get("utm_content") || "",
-      utmTerm: parsed.searchParams.get("utm_term") || "",
-    };
-  } catch {
-    return {
-      utmSource: "",
-      utmMedium: "",
-      utmCampaign: "",
-      utmContent: "",
-      utmTerm: "",
-    };
-  }
-}
-
 function parseDeviceType(deviceType: string | undefined): string {
   if (!deviceType) return "desktop";
   const lower = deviceType.toLowerCase();
@@ -125,84 +72,71 @@ function parseDeviceType(deviceType: string | undefined): string {
   return "desktop";
 }
 
+// Masking and URL encoding can expand valid input beyond the storage limits.
+// Drop oversized optional fields instead of storing partial URLs or labels.
+function optionalField(value: string | null | undefined, limit: number) {
+  return value && value.length <= limit && !value.includes("\0") ? value : "";
+}
+
 export async function processEvent(payload: CollectPayload): Promise<void> {
-  // Filter bots
-  if (isBot(payload.userAgent)) return;
+  isExcluded ??= trafficExclusions();
+  const ip = normalizeIp(payload.ip);
+  if (isExcluded(ip, payload.excludedIps) || isBot(payload.userAgent)) return;
 
-  // Parse user agent
-  const ua = new UAParser(payload.userAgent);
-  const browser = ua.getBrowser();
-  const os = ua.getOS();
-  const device = ua.getDevice();
+  const rules = payload.rules ?? privacyRules();
+  const identify = payload.name === "identify";
+  const url = sanitizeUrl(payload.url, rules);
+  const page = new URL(url, "https://local.invalid");
+  if (!identify && (!url || page.pathname.length > 2048)) return;
 
-  // Parse URLs
-  const { path: urlPath, query: urlQuery, hostname } = parseUrl(payload.url);
-  const { domain: referrerDomain, path: referrerPath } = parseReferrer(
-    payload.referrer,
-  );
-  const utm = extractUtm(payload.url);
-
-  // Generate visitor and session IDs
+  const geo = identify ? null : await lookupGeo(ip);
+  // Keep timestamping and enqueueing synchronous across a UTC day boundary.
+  const now = new Date();
   const visitorId = hashVisitorId(
     payload.websiteId,
-    payload.ip,
+    ip,
     payload.userAgent,
+    now,
   );
-  const now = new Date();
-  const sessionId = hashSessionId(visitorId, now);
+  if (geo) {
+    const source = sanitizeUrl(payload.referrer, rules, true);
+    const referrer = source ? new URL(source, "https://local.invalid") : null;
+    const ua = new UAParser(payload.userAgent);
+    const browser = ua.getBrowser();
+    const os = ua.getOS();
 
-  // Handle identify events: only link identity, don't store as page event
-  if (payload.name === "identify") {
-    if (payload.userId) {
-      try {
-        const repo = await getAnalyticsRepository();
-        await repo.linkVisitorIdentity(
-          payload.websiteId,
-          visitorId,
-          payload.userId,
-        );
-      } catch (error) {
-        console.error("[processor] Failed to link visitor identity:", error);
-      }
-    }
-    return;
+    const event: PageEvent = {
+      websiteId: payload.websiteId,
+      sessionId: hashSessionId(visitorId, now),
+      visitorId,
+      timestamp: now,
+      eventName: payload.name || "pageview",
+      urlPath: page.pathname,
+      urlQuery: optionalField(page.search.slice(1), 2048),
+      referrerPath: optionalField(referrer?.pathname, 2048),
+      referrerDomain: source.startsWith("/")
+        ? ""
+        : optionalField(referrer?.hostname, 512),
+      utmSource: optionalField(page.searchParams.get("utm_source"), 255),
+      utmMedium: optionalField(page.searchParams.get("utm_medium"), 255),
+      utmCampaign: optionalField(page.searchParams.get("utm_campaign"), 255),
+      utmContent: optionalField(page.searchParams.get("utm_content"), 255),
+      utmTerm: optionalField(page.searchParams.get("utm_term"), 255),
+      country: optionalField(geo.country, 2),
+      region: optionalField(geo.region, 128),
+      city: optionalField(geo.city, 255),
+      browser: optionalField(browser.name, 64),
+      browserVersion: optionalField(browser.version, 32),
+      os: optionalField(os.name, 64),
+      osVersion: optionalField(os.version, 32),
+      deviceType: parseDeviceType(ua.getDevice().type),
+      screenSize: optionalField(payload.screen, 16),
+      pageTitle: url === payload.url ? optionalField(payload.title, 512) : "",
+      hostname: url.startsWith("/") ? "" : optionalField(page.hostname, 512),
+      customData: allowedProperties(payload.data, rules),
+    };
+    eventBuffer.add(event);
   }
-
-  const { country, region, city } = await lookupGeo(payload.ip);
-
-  const event: PageEvent = {
-    websiteId: payload.websiteId,
-    sessionId,
-    visitorId,
-    timestamp: now,
-    eventName: payload.name || "pageview",
-    urlPath,
-    urlQuery,
-    referrerPath,
-    referrerDomain,
-    utmSource: utm.utmSource ?? "",
-    utmMedium: utm.utmMedium ?? "",
-    utmCampaign: utm.utmCampaign ?? "",
-    utmContent: utm.utmContent ?? "",
-    utmTerm: utm.utmTerm ?? "",
-    country,
-    region,
-    city,
-    browser: browser.name || "",
-    browserVersion: browser.version || "",
-    os: os.name || "",
-    osVersion: os.version || "",
-    deviceType: parseDeviceType(device.type),
-    screenSize: payload.screen || "",
-    pageTitle: payload.title || "",
-    hostname,
-    customData: payload.data,
-  };
-
-  // Add to buffer for batch insert
-  eventBuffer.add(event);
-
-  // If userId is provided, link visitor identity for journey merging
   if (payload.userId) {
     try {
       const repo = await getAnalyticsRepository();
@@ -211,8 +145,8 @@ export async function processEvent(payload: CollectPayload): Promise<void> {
         visitorId,
         payload.userId,
       );
-    } catch (error) {
-      console.error("[processor] Failed to link visitor identity:", error);
+    } catch {
+      console.error("[processor] Failed to link visitor identity");
     }
   }
 }

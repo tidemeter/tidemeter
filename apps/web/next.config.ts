@@ -11,7 +11,11 @@ const nextConfig: NextConfig = {
       "../../packages/analytics/node_modules/postgres/src/**/*.js",
     ],
   },
-  transpilePackages: ["@tidemeter/ui", "@tidemeter/analytics"],
+  transpilePackages: [
+    "@tidemeter/ui",
+    "@tidemeter/analytics",
+    "@tidemeter/tracker",
+  ],
   serverExternalPackages: [
     "@clickhouse/client",
     "postgres",

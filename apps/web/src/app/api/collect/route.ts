@@ -4,8 +4,10 @@ import { getPayload } from "payload";
 import config from "@payload-config";
 import { processEvent } from "@/lib/ingestion/processor";
 import { isDemoMode } from "@/lib/demo";
-import { isWebsiteRowId } from "@/lib/validation";
+import { databaseText, isWebsiteRowId } from "@/lib/validation";
 import { getCachedWebsite, setCachedWebsite } from "@/lib/website-cache";
+import { blockList, getClientIp } from "@/lib/ingestion/ip";
+import { list, privacyRules } from "@/lib/ingestion/privacy";
 
 // Valid website lookups are cached (in @/lib/website-cache) for 5 minutes to
 // avoid a DB hit on every event, and invalidated by the Websites collection
@@ -50,91 +52,57 @@ function rateLimit(key: string): boolean {
 }
 
 /**
- * Resolve the client IP honouring only `TRUSTED_PROXY_HOPS` proxy hops.
- * Defaults to 1 (single reverse proxy / ingress in front of the app).
- * Set to 0 to ignore X-Forwarded-For and use X-Real-IP when present.
- */
-function getClientIp(request: NextRequest): string {
-  const trustedHops = Math.max(
-    0,
-    Number(process.env.TRUSTED_PROXY_HOPS ?? "1") || 0,
-  );
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  if (trustedHops === 0) {
-    return realIp || "127.0.0.1";
-  }
-  const xff = request.headers.get("x-forwarded-for");
-  if (xff) {
-    const parts = xff
-      .split(",")
-      .map((p) => p.trim())
-      .filter(Boolean);
-    // Take the IP `trustedHops` from the right — that's the last hop we trust.
-    const idx = parts.length - trustedHops;
-    if (idx >= 0 && parts[idx]) return parts[idx];
-    if (parts[0]) return parts[0];
-  }
-  return realIp || "127.0.0.1";
-}
-
-/**
  * Resolve the snippet's website identifier (public tracking id, or a legacy
  * numeric row id) to the canonical numeric website id and its domain. Returns
  * null when no active website matches. Analytics are always keyed by the
  * canonical numeric id so the dashboard and existing data keep working
  * regardless of which identifier the snippet embeds.
  */
-async function resolveWebsite(
-  websiteId: string,
-): Promise<{ id: string; domain: string } | null> {
+async function resolveWebsite(websiteId: string) {
   const cached = getCachedWebsite(websiteId);
   if (cached) {
     return cached;
   }
 
-  try {
-    const payload = await getPayload({ config });
-    // Resolve by public id first so a public id always wins; only fall back to
-    // the legacy numeric row id when no active website matches, so snippets
-    // generated before publicId existed keep working without any ambiguity.
-    let doc: { id: string | number; domain: string } | undefined;
-    const byPublicId = await payload.find({
+  const payload = await getPayload({ config });
+  // Resolve by public id first so a public id always wins; only fall back to
+  // the legacy numeric row id when no active website matches, so snippets
+  // generated before publicId existed keep working without any ambiguity.
+  const byPublicId = await payload.find({
+    collection: "websites",
+    where: {
+      and: [
+        { isActive: { equals: true } },
+        { publicId: { equals: websiteId } },
+      ],
+    },
+    limit: 1,
+    depth: 0,
+    showHiddenFields: true,
+  });
+  let doc = byPublicId.docs[0];
+  if (!doc && isWebsiteRowId(websiteId)) {
+    const byId = await payload.find({
       collection: "websites",
       where: {
-        and: [
-          { isActive: { equals: true } },
-          { publicId: { equals: websiteId } },
-        ],
+        and: [{ isActive: { equals: true } }, { id: { equals: websiteId } }],
       },
       limit: 1,
       depth: 0,
+      showHiddenFields: true,
     });
-    doc = byPublicId.docs[0] as
-      | { id: string | number; domain: string }
-      | undefined;
-    if (!doc && isWebsiteRowId(websiteId)) {
-      const byId = await payload.find({
-        collection: "websites",
-        where: {
-          and: [{ isActive: { equals: true } }, { id: { equals: websiteId } }],
-        },
-        limit: 1,
-        depth: 0,
-      });
-      doc = byId.docs[0] as { id: string | number; domain: string } | undefined;
-    }
-    if (doc) {
-      const resolved = {
-        id: String(doc.id),
-        domain: doc.domain.trim().toLowerCase(),
-      };
-      setCachedWebsite(websiteId, resolved);
-      return resolved;
-    }
-  } catch {
-    // If DB is unavailable, reject — fail closed
+    doc = byId.docs[0];
   }
-  return null;
+  if (!doc) return null;
+
+  const resolved = {
+    id: String(doc.id),
+    domain: doc.domain.trim().toLowerCase(),
+    excludedIps: blockList(list(doc.excludedIps)),
+    rules: privacyRules(doc),
+  };
+  setCachedWebsite(websiteId, resolved);
+  return resolved;
 }
 
 const MAX_CUSTOM_KEYS = 32;
@@ -142,9 +110,9 @@ const MAX_CUSTOM_VALUE_LEN = 1024;
 
 const customDataSchema = z
   .record(
-    z.string(),
+    databaseText,
     z.union([
-      z.string().max(MAX_CUSTOM_VALUE_LEN),
+      databaseText.max(MAX_CUSTOM_VALUE_LEN),
       z.number().finite(),
       z.boolean(),
     ]),
@@ -167,9 +135,9 @@ const collectSchema = z.object({
   title: z.string().max(512).default(""),
   screen: z.string().max(20).default(""),
   language: z.string().max(32).default(""),
-  name: z.string().max(255).default("pageview"),
+  name: databaseText.max(255).default("pageview"),
   data: customDataSchema.optional(),
-  userId: z.string().max(255).optional(),
+  userId: databaseText.max(255).optional(),
 });
 
 // Build CORS headers that echo the request's Origin instead of "*".
@@ -194,7 +162,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const ip = getClientIp(request);
+    const ip = getClientIp(request.headers) || "127.0.0.1";
 
     if (!rateLimit(ip)) {
       return NextResponse.json(
@@ -265,11 +233,13 @@ export async function POST(request: NextRequest) {
         ...payload,
         // Always key analytics by the canonical numeric id, never the public id.
         websiteId: website.id,
+        excludedIps: website.excludedIps,
+        rules: website.rules,
         ip,
         userAgent,
       });
-    } catch (err) {
-      console.error("[collect] Failed to process event:", err);
+    } catch {
+      console.error("[collect] Failed to process event");
     }
 
     return new NextResponse(null, {
@@ -286,7 +256,7 @@ export async function POST(request: NextRequest) {
         { status: 400, headers },
       );
     }
-    console.error("[collect] Error processing event:", error);
+    console.error("[collect] Error processing event");
     return new NextResponse(null, {
       status: 500,
       headers,

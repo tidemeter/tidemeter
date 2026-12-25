@@ -224,6 +224,9 @@ importers:
       '@tidemeter/analytics':
         specifier: workspace:*
         version: link:../../packages/analytics
+      '@tidemeter/tracker':
+        specifier: workspace:*
+        version: link:../../packages/tracker
       '@tidemeter/ui':
         specifier: workspace:*
         version: link:../../packages/ui

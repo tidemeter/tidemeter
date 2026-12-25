@@ -50,11 +50,9 @@ class EventBuffer {
     try {
       const repo = await getAnalyticsRepository();
       await repo.insertEvents(events);
-    } catch (error) {
-      console.error(
-        `[EventBuffer] Failed to flush ${events.length} events:`,
-        error,
-      );
+    } catch {
+      // Database errors can include the entire failed row.
+      console.error(`[EventBuffer] Failed to flush ${events.length} events`);
       // Put events back in buffer for retry, but cap to prevent OOM
       this.buffer.unshift(...events);
       if (this.buffer.length > MAX_BUFFER_SIZE) {

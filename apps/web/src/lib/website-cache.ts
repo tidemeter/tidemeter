@@ -1,3 +1,6 @@
+import type { PrivacyRules } from "./ingestion/privacy";
+import type { BlockList } from "node:net";
+
 /**
  * Shared, in-process cache of resolved websites for the high-traffic collect
  * endpoint. Kept in its own module so the Websites collection hooks can
@@ -10,25 +13,23 @@
  * becomes a requirement, move invalidation to a shared channel (e.g. Redis
  * pub/sub) or lower the TTL.
  */
-type Entry = { timestamp: number; id: string; domain: string };
+type Website = {
+  id: string;
+  domain: string;
+  excludedIps: BlockList;
+  rules: PrivacyRules;
+};
 
-const cache = new Map<string, Entry>();
+const cache = new Map<string, { timestamp: number; website: Website }>();
 const TTL = 5 * 60 * 1000;
 
-export function getCachedWebsite(
-  key: string,
-): { id: string; domain: string } | null {
-  const c = cache.get(key);
-  if (c && Date.now() - c.timestamp < TTL)
-    return { id: c.id, domain: c.domain };
-  return null;
+export function getCachedWebsite(key: string) {
+  const entry = cache.get(key);
+  return entry && Date.now() - entry.timestamp < TTL ? entry.website : null;
 }
 
-export function setCachedWebsite(
-  key: string,
-  value: { id: string; domain: string },
-): void {
-  cache.set(key, { timestamp: Date.now(), ...value });
+export function setCachedWebsite(key: string, website: Website) {
+  cache.set(key, { timestamp: Date.now(), website });
 }
 
 /** Drop all cached entries. Called from the Websites afterChange/afterDelete hooks. */

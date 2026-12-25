@@ -1,6 +1,8 @@
 import * as migration_20260405_190832 from './20260405_190832';
 import * as migration_20260621_000000_websites_public_id from './20260621_000000_websites_public_id';
 import * as migration_20261117_181635_payload_auth_security from './20261117_181635_payload_auth_security';
+import * as migration_20261225_133808_website_excluded_ips from './20261225_133808_website_excluded_ips';
+import * as migration_20261225_134919_website_privacy from './20261225_134919_website_privacy';
 
 export const migrations = [
   {
@@ -16,6 +18,16 @@ export const migrations = [
   {
     up: migration_20261117_181635_payload_auth_security.up,
     down: migration_20261117_181635_payload_auth_security.down,
-    name: '20261117_181635_payload_auth_security'
+    name: '20261117_181635_payload_auth_security',
+  },
+  {
+    up: migration_20261225_133808_website_excluded_ips.up,
+    down: migration_20261225_133808_website_excluded_ips.down,
+    name: '20261225_133808_website_excluded_ips',
+  },
+  {
+    up: migration_20261225_134919_website_privacy.up,
+    down: migration_20261225_134919_website_privacy.down,
+    name: '20261225_134919_website_privacy'
   },
 ];
