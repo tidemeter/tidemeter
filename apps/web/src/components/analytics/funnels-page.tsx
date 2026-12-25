@@ -664,7 +664,7 @@ export function FunnelsPage({
               </p>
               <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
                 {isReadOnly
-                  ? "Creating funnels is disabled in this demo."
+                  ? "You have read-only access to funnels."
                   : "Create a funnel to track conversion through a series of steps"}
               </p>
               <Button

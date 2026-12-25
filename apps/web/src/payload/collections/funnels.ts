@@ -1,4 +1,30 @@
-import type { CollectionConfig } from "payload";
+import type { CollectionConfig, PayloadRequest } from "payload";
+import { isWebsiteRowId } from "@/lib/validation";
+import {
+  getWebsitePermissions,
+  websiteAccessFilter,
+} from "@/lib/website-access";
+
+// Access filters apply to existing rows. Check the target on create and move.
+async function canEditWebsite(req: PayloadRequest, id: unknown) {
+  if (!req.user || !isWebsiteRowId(id)) return false;
+
+  const website = await req.payload.findByID({
+    collection: "websites",
+    id: Number(id),
+    select: { createdBy: true, team: true },
+    depth: 0,
+    disableErrors: true,
+    req,
+  });
+  if (!website) return false;
+  const permissions = await getWebsitePermissions(
+    req.payload,
+    req.user,
+    website,
+  );
+  return permissions?.canEdit === true;
+}
 
 export const Funnels: CollectionConfig = {
   slug: "funnels",
@@ -76,31 +102,28 @@ export const Funnels: CollectionConfig = {
     beforeValidate: [
       ({ req, operation, data }) => {
         if (operation === "create" && req.user && data) {
-          data.createdBy = req.user.id;
+          data.createdBy = Number(req.user.id);
         }
         return data;
       },
     ],
   },
   access: {
-    create: ({ req }) => !!req.user,
-    read: ({ req }) => {
-      if (!req.user) return false;
-      const roles = req.user?.roles;
-      if (Array.isArray(roles) && roles.includes("admin")) return true;
-      return { createdBy: { equals: req.user.id } };
+    create: ({ req, data, collectionConfig }) => {
+      // Payload checks whether to show the create form before a site is selected.
+      if (collectionConfig && data === undefined) return !!req.user;
+      return canEditWebsite(req, data?.website);
     },
-    update: ({ req }) => {
-      if (!req.user) return false;
-      const roles = req.user?.roles;
-      if (Array.isArray(roles) && roles.includes("admin")) return true;
-      return { createdBy: { equals: req.user.id } };
+    read: ({ req }) => websiteAccessFilter(req, "read", "website."),
+    update: async ({ req, data }) => {
+      if (
+        data?.website !== undefined &&
+        !(await canEditWebsite(req, data.website))
+      ) {
+        return false;
+      }
+      return websiteAccessFilter(req, "write", "website.");
     },
-    delete: ({ req }) => {
-      if (!req.user) return false;
-      const roles = req.user?.roles;
-      if (Array.isArray(roles) && roles.includes("admin")) return true;
-      return { createdBy: { equals: req.user.id } };
-    },
+    delete: ({ req }) => websiteAccessFilter(req, "write", "website."),
   },
 };

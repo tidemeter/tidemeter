@@ -22,7 +22,8 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
     where: { website: { equals: Number(auth.websiteId) } },
     limit: 50,
     depth: 0,
-    overrideAccess: true,
+    user: auth.user,
+    overrideAccess: false,
   });
   return NextResponse.json({ docs: result.docs });
 }
@@ -39,9 +40,9 @@ export async function POST(req: NextRequest, { params }: Ctx) {
       name: body.name,
       steps: body.steps,
       website: Number(auth.websiteId),
-      createdBy: Number(auth.user.id),
     },
-    overrideAccess: true,
+    user: auth.user,
+    overrideAccess: false,
   });
   return NextResponse.json({ doc });
 }
