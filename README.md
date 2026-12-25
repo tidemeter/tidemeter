@@ -38,7 +38,7 @@ TideMeter stores page paths, query strings, and any custom event data you send. 
 
 ### Run TideMeter with Docker
 
-For a fresh local install, you'll need Docker, OpenSSL, and a Bash or Zsh terminal. The [Docker Hub image](https://hub.docker.com/r/tidemeter/tidemeter) targets Linux on AMD64. You can also [build from source with Docker Compose](#docker-compose).
+For a fresh local install, you'll need Docker, OpenSSL, and a Bash or Zsh terminal. Docker automatically selects the Linux AMD64 or ARM64 image from [Docker Hub](https://hub.docker.com/r/tidemeter/tidemeter). You can also [build from source with Docker Compose](#docker-compose).
 
 Start PostgreSQL on a private Docker network. The named volume keeps your data when you replace the container. If you already have PostgreSQL, run only the network command and use your own connection string in the next step.
 
@@ -151,7 +151,7 @@ docker compose -f docker/docker-compose.yml -f docker/docker-compose.ch.yml up -
 
 Start with one CPU core and 1 GB of RAM. The [deployment guide](https://tidemeter.com/docs/deployment) covers hosting options and HTTPS with Nginx or Caddy.
 
-- Pin the image to a [release tag](https://hub.docker.com/r/tidemeter/tidemeter/tags) such as `tidemeter/tidemeter:tidemeter-v0.1.23`. The `latest` tag follows releases. Builds from `main` use the short commit SHA.
+- Pin the image to a [release tag](https://hub.docker.com/r/tidemeter/tidemeter/tags) that supports your architecture. The `latest` tag follows releases. Builds from `main` use the short commit SHA.
 - Use `NODE_ENV=production`. Set `NEXT_PUBLIC_APP_URL` to your public HTTPS address. Store `PAYLOAD_SECRET` and `SESSION_SALT_SECRET` securely and reuse them across upgrades.
 - Replace development database credentials, keep database ports private, and schedule backups.
 - Create the first admin before opening access to the public. Put the app behind an HTTPS reverse proxy that overwrites `X-Forwarded-For` and `X-Real-IP`.

@@ -12,7 +12,7 @@ The image includes the dashboard, tracking script, and REST API. PostgreSQL stor
 
 ## Quick start with Docker Compose
 
-This local setup uses the prebuilt Linux AMD64 image and PostgreSQL 16. You need Docker Compose and OpenSSL. No Git checkout or Node.js installation is required.
+This local setup uses PostgreSQL 16 and the prebuilt TideMeter image. Docker selects the Linux AMD64 or ARM64 image automatically. You need Docker Compose and OpenSSL. No Git checkout or Node.js installation is required.
 
 ### 1. Generate your secrets
 
