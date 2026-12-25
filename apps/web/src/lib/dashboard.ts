@@ -31,6 +31,7 @@ export const getDashboardWebsites = cache(async (user: User | null) => {
       limit: 100,
       depth: 0,
       user,
+      overrideAccess: false,
     });
     return docs;
   }

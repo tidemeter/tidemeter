@@ -150,6 +150,7 @@ describe.each([undefined, "false"])("DEMO_MODE=%s", (mode) => {
       expect.objectContaining({
         collection: "websites",
         user: owner,
+        overrideAccess: false,
         limit: 100,
       }),
     );
