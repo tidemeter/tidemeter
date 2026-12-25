@@ -73,10 +73,10 @@ describe("parseConfig", () => {
     expect(config.respectDnt).toBe(false);
   });
 
-  it("parses comma-separated domains", () => {
+  it("trims and lowercases comma-separated domains", () => {
     const script = createScript({
       "data-website-id": "site-123",
-      "data-domains": "example.com, app.example.com , test.com",
+      "data-domains": "Example.COM, App.Example.com , test.com",
     });
     const config = parseConfig(script)!;
     expect(config.allowedDomains).toEqual([
@@ -186,12 +186,61 @@ describe("buildPayload", () => {
     expect(payload).toEqual({
       websiteId: "site-123",
       url: "/about",
-      referrer: "https://google.com",
+      referrer: "https://google.com/",
       title: "Test Page",
       screen: "1920x1080",
       language: "en-US",
       name: "pageview",
     });
+  });
+
+  it("strips sensitive URL fields and masks account paths before sending", () => {
+    const payload = buildPayload(
+      "site-123",
+      "/users/123/edit?token=fake&sort=asc#hash",
+      "https://user:pass@example.com/accounts/123?q=fake#hash",
+      "pageview",
+    );
+    expect(payload.url).toBe("/users/:id/edit?sort=asc");
+    expect(payload.referrer).toBe("https://example.com/accounts/:id");
+    expect(payload.title).toBe("");
+  });
+
+  it("keeps literal percent signs without skipping URL privacy rules", () => {
+    const payload = buildPayload(
+      "site-123",
+      "/deals/50%off?token=fake&sort=asc",
+      "https://example.com/%75sers/80%/edit?email=fake",
+      "pageview",
+    );
+    expect(payload.url).toBe("/deals/50%off?sort=asc");
+    expect(payload.referrer).toBe("https://example.com/%75sers/:id/edit");
+  });
+
+  it("removes sensitive nested keys and keeps unrelated siblings", () => {
+    const payload = buildPayload(
+      "site-123",
+      "/?contact[email]=one&contact%5Bemail%5D=two&contact[0][API-Key]=three&auth[user]=four&user.session_id=five&contact[email_opt_in]=yes&sort=asc",
+      "",
+      "pageview",
+    );
+    expect(payload.url).toBe("/?contact%5Bemail_opt_in%5D=yes&sort=asc");
+    expect(payload.title).toBe("");
+  });
+
+  it("keeps the page when removing a token expands the remaining query beyond the limit", () => {
+    const url = "/users/123?token=fake&q=" + "~".repeat(700);
+    const payload = buildPayload("site-123", url, "", "pageview");
+    expect(payload.url).toBe("/users/:id");
+    expect(payload.title).toBe("");
+  });
+
+  it("keeps a URL at the limit and drops an oversized masked referrer", () => {
+    const url = "/?q=".padEnd(2048, "a");
+    const referrer = "https://example.com/users/x/".padEnd(2048, "b");
+    const payload = buildPayload("site-123", url, referrer, "pageview");
+    expect(payload.url).toBe(url);
+    expect(payload.referrer).toBe("");
   });
 
   it("includes custom data when provided", () => {

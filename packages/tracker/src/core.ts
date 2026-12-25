@@ -2,6 +2,8 @@
  * TideMeter — Core tracking logic (testable module)
  */
 
+import { defaultUrlRules, sanitizeUrl } from "./privacy";
+
 export interface TrackPayload {
   websiteId: string;
   url: string;
@@ -31,7 +33,7 @@ export function parseConfig(script: HTMLScriptElement): TrackerConfig | null {
   const allowedDomains = script
     .getAttribute("data-domains")
     ?.split(",")
-    .map((d) => d.trim());
+    .map((domain) => domain.trim().toLowerCase());
 
   if (!websiteId) {
     console.warn("[TideMeter] Missing data-website-id attribute");
@@ -60,6 +62,14 @@ export function shouldBlock(
   return false;
 }
 
+// Query filtering can expand the URL when the remaining values are re-encoded.
+function trackingUrl(value: string, referrer = false) {
+  const url = sanitizeUrl(value, defaultUrlRules, referrer);
+  if (url.length <= 2048) return url;
+  const path = url.split("?")[0];
+  return path.length <= 2048 ? path : "";
+}
+
 export function buildPayload(
   websiteId: string,
   currentUrl: string,
@@ -68,11 +78,13 @@ export function buildPayload(
   data?: Record<string, string | number | boolean>,
   userId?: string,
 ): TrackPayload {
+  // Website-specific rules run on the collector without a settings request.
+  const url = trackingUrl(currentUrl);
   return {
     websiteId,
-    url: currentUrl,
-    referrer: currentReferrer,
-    title: document.title,
+    url,
+    referrer: trackingUrl(currentReferrer, true),
+    title: url === currentUrl ? document.title : "",
     screen: `${screen.width}x${screen.height}`,
     language: navigator.language,
     name,
