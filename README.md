@@ -24,7 +24,7 @@ The [demo](https://demo.tidemeter.com) opens **Demo Website** without signing in
 
 - Check the live visitor count and compare **website traffic** by page, referrer, device, or UTM campaign.
 - Build **conversion funnels** from pageviews and custom events to find where people leave a signup or checkout flow.
-- Follow **user journeys** one session at a time or view retention cohorts by day, week, or month.
+- Follow **user journeys** one session at a time or measure retention for identified accounts by day, week, or month.
 - Manage **multiple websites** with your team. Share a read-only dashboard with clients who don't have an account.
 - Build custom reports with the [**REST API**](https://tidemeter.com/docs/api).
 
@@ -33,6 +33,8 @@ The [demo](https://demo.tidemeter.com) opens **Demo Website** without signing in
 The tracker is under 1.5 KB gzipped, sets no cookies, and respects Do Not Track by default. Your server hashes the site ID, IP address, and browser user agent with a daily salt. Because the visitor ID changes each day, anonymous visits on different days count separately.
 
 TideMeter stores page paths, query strings, and any custom event data you send. Keep personal details and secrets out of these fields.
+
+To measure retention, call `window.tidemeter?.identify(accountId)` on each signed-in visit after the tracker loads. Use a stable internal ID. TideMeter groups accounts by their first matching pageview in the selected range. Anonymous visits and daily visitor IDs linked to multiple accounts on the same site are excluded.
 
 ## Quick start
 

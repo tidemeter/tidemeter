@@ -400,7 +400,7 @@ export async function seedDemoData(payload: Payload): Promise<void> {
   console.log("[seed-demo] Demo data seed complete");
 }
 
-function generateSampleTraffic(websiteId: string) {
+export function generateSampleTraffic(websiteId: string) {
   const events = [];
   const sessions = [];
   const identityLinks = [];
@@ -410,9 +410,8 @@ function generateSampleTraffic(websiteId: string) {
 
   for (let i = 0; events.length < EVENT_COUNT; i++) {
     const { browserVersion, osVersion, ...device } = sampleDevice(i);
-    const visitor = {
-      website_id: websiteId,
-      visitor_id: randomBytes(8).toString("hex"),
+    const dailyIds = new Map<string, string>();
+    const location = {
       ...(GEO_LOCATIONS[i] ?? pick(GEO_LOCATIONS)),
       ...device,
     };
@@ -426,8 +425,34 @@ function generateSampleTraffic(websiteId: string) {
     for (let s = 0; s < sessionCount && events.length < EVENT_COUNT; s++) {
       // One recent, complete journey per location guarantees populated reports.
       const example = i < GEO_LOCATIONS.length && s === 0;
-      const hoursAgo = example ? i : 1 + Math.random() * (DAYS_BACK * 24 - 1);
+      // The first account returns daily, including Day 1 of its cohort.
+      let hoursAgo = 1 + Math.random() * (DAYS_BACK * 24 - 1);
+      if (example) hoursAgo = i;
+      if (i === 0) hoursAgo = s * 24;
       const start = new Date(latestStart - hoursAgo * hour);
+      // Keep each short sample journey within one UTC day.
+      if (start.getUTCHours() === 23 && start.getUTCMinutes() >= 45) {
+        start.setUTCMinutes(44);
+      }
+      const day = start.toISOString().slice(0, 10);
+      let visitorId = dailyIds.get(day);
+      if (!visitorId) {
+        visitorId = randomBytes(8).toString("hex");
+        dailyIds.set(day, visitorId);
+        if (user) {
+          identityLinks.push({
+            website_id: websiteId,
+            visitor_id: visitorId,
+            user_id: user.userId,
+            linked_at: start,
+          });
+        }
+      }
+      const visitor = {
+        ...location,
+        website_id: websiteId,
+        visitor_id: visitorId,
+      };
       const journey = example
         ? JOURNEY_TEMPLATES[i % JOURNEY_TEMPLATES.length]
         : pickJourney();
@@ -496,15 +521,6 @@ function generateSampleTraffic(websiteId: string) {
         utm_medium: first.utm_medium,
         utm_campaign: first.utm_campaign,
       });
-
-      if (user && s === 0) {
-        identityLinks.push({
-          website_id: websiteId,
-          visitor_id: visitor.visitor_id,
-          user_id: user.userId,
-          linked_at: start,
-        });
-      }
     }
   }
 

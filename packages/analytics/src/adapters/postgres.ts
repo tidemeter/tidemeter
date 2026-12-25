@@ -43,9 +43,8 @@ import type {
   FunnelStepResult,
   RetentionQuery,
   RetentionResult,
-  RetentionCohort,
-  CohortGranularity,
 } from "../types.js";
+import { buildRetention, type RetentionRow } from "../retention.ts";
 
 /** Escape LIKE wildcard characters so user input is treated literally. */
 function escapeLike(value: string): string {
@@ -539,40 +538,33 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
       .onConflictDoNothing();
   }
 
-  /**
-   * Resolve all visitorIds that belong to the same real user.
-   * Uses a single query: find the userId linked to this visitorId,
-   * then find all other visitorIds linked to that same userId.
-   */
-  private async resolveVisitorIds(
-    websiteId: string,
-    visitorId: string,
-  ): Promise<string[]> {
-    const linked = await this.db
-      .select({ visitorId: visitorIdentities.visitorId })
-      .from(visitorIdentities)
-      .where(
-        and(
-          eq(visitorIdentities.websiteId, websiteId),
-          inArray(
-            visitorIdentities.userId,
-            this.db
-              .select({ userId: visitorIdentities.userId })
-              .from(visitorIdentities)
-              .where(
-                and(
-                  eq(visitorIdentities.websiteId, websiteId),
-                  eq(visitorIdentities.visitorId, visitorId),
-                ),
-              ),
-          ),
-        ),
-      );
+  // Check every link on this site before selecting an account. A shared
+  // daily visitor ID must never connect two accounts or their histories.
+  private identifiedVisitors(websiteId: string) {
+    return sql`
+      SELECT visitor_id, min(user_id) AS account_id
+      FROM analytics.visitor_identities
+      WHERE website_id = ${websiteId}
+      GROUP BY visitor_id
+      HAVING min(user_id) = max(user_id) AND trim(min(user_id)) <> ''
+    `;
+  }
 
-    if (linked.length === 0) return [visitorId];
-
-    const ids = new Set([visitorId, ...linked.map((r) => r.visitorId)]);
-    return [...ids];
+  private async resolveIdentity(websiteId: string, visitorId: string) {
+    const rows = await this.db.execute<{
+      visitor_id: string;
+      account_id: string;
+    }>(sql`
+      WITH identified AS (${this.identifiedVisitors(websiteId)})
+      SELECT visitor_id, account_id FROM identified
+      WHERE account_id IN (
+        SELECT account_id FROM identified WHERE visitor_id = ${visitorId}
+      )
+    `);
+    return {
+      visitorIds: rows.length ? rows.map((row) => row.visitor_id) : [visitorId],
+      userId: rows[0]?.account_id,
+    };
   }
 
   async getVisitors(
@@ -654,20 +646,15 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     const visitorIds = visitors.map((v) => v.visitorId);
     const identityMap = new Map<string, string>();
     if (visitorIds.length > 0) {
-      const identities = await this.db
-        .select({
-          visitorId: visitorIdentities.visitorId,
-          userId: visitorIdentities.userId,
-        })
-        .from(visitorIdentities)
-        .where(
-          and(
-            eq(visitorIdentities.websiteId, websiteId),
-            inArray(visitorIdentities.visitorId, visitorIds),
-          ),
-        );
+      const identities = await this.db.execute<{
+        visitor_id: string;
+        account_id: string;
+      }>(sql`
+        SELECT * FROM (${this.identifiedVisitors(websiteId)}) AS identified
+        WHERE visitor_id IN ${visitorIds}
+      `);
       for (const row of identities) {
-        identityMap.set(row.visitorId, row.userId);
+        identityMap.set(row.visitor_id, row.account_id);
       }
     }
 
@@ -696,7 +683,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     dateRange: DateRange,
     limit = 50,
   ): Promise<VisitorSession[]> {
-    const visitorIds = await this.resolveVisitorIds(websiteId, visitorId);
+    const { visitorIds } = await this.resolveIdentity(websiteId, visitorId);
 
     // Fetch sessions
     const sessionRows = await this.db
@@ -794,7 +781,10 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     visitorId: string,
     dateRange: DateRange,
   ): Promise<VisitorProfileResult | null> {
-    const visitorIds = await this.resolveVisitorIds(websiteId, visitorId);
+    const { visitorIds, userId } = await this.resolveIdentity(
+      websiteId,
+      visitorId,
+    );
 
     // Get aggregated visitor summary
     const summaryRows = await this.db
@@ -840,21 +830,9 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     const row = summaryRows[0];
     if (!row || !row.firstSeen) return null;
 
-    // Resolve userId
-    const identityRow = await this.db
-      .select({ userId: visitorIdentities.userId })
-      .from(visitorIdentities)
-      .where(
-        and(
-          eq(visitorIdentities.websiteId, websiteId),
-          inArray(visitorIdentities.visitorId, visitorIds),
-        ),
-      )
-      .limit(1);
-
     const visitor: VisitorSummary = {
       visitorId,
-      userId: identityRow[0]?.userId,
+      userId,
       firstSeen: String(row.firstSeen),
       lastSeen: String(row.lastSeen),
       totalSessions: Number(row.totalSessions),
@@ -1050,105 +1028,48 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
   // ── Retention / Cohort Analysis ───────────────────────────────────
 
   async getRetention(query: RetentionQuery): Promise<RetentionResult> {
-    const { websiteId, dateRange, granularity } = query;
-
-    // Validate granularity to prevent SQL injection (embedded in query string)
-    const validGranularities: CohortGranularity[] = ["day", "week", "month"];
-    if (!validGranularities.includes(granularity)) {
-      return { granularity, cohorts: [] };
-    }
-
-    // Build the period offset expression based on granularity
-    const periodOffsetExpr =
-      granularity === "day"
-        ? "EXTRACT(DAY FROM va.activity_period - vc.cohort_start)::int"
-        : granularity === "week"
-          ? "(EXTRACT(DAY FROM va.activity_period - vc.cohort_start) / 7)::int"
-          : "(EXTRACT(YEAR FROM va.activity_period) * 12 + EXTRACT(MONTH FROM va.activity_period)) - (EXTRACT(YEAR FROM vc.cohort_start) * 12 + EXTRACT(MONTH FROM vc.cohort_start))";
-
-    // Use client.unsafe() with parameterized values ($1, $2, $3) for data safety
-    // Granularity is embedded directly since it's validated above
-    const rows = await this.client.unsafe(
-      `
-      WITH visitor_cohort AS (
-        SELECT
-          visitor_id,
-          date_trunc('${granularity}', MIN(timestamp)) AS cohort_start
-        FROM analytics.page_events
-        WHERE website_id = $1
-          AND event_name = 'pageview'
-          AND timestamp >= $2
-          AND timestamp <= $3
-        GROUP BY visitor_id
+    const { websiteId, dateRange, granularity, filters } = query;
+    const sessionFilters = this.buildSessionFilters(
+      filters?.filter(
+        (f) => f.property === "entry_page" || f.property === "exit_page",
       ),
-      visitor_activity AS (
-        SELECT DISTINCT
-          visitor_id,
-          date_trunc('${granularity}', timestamp) AS activity_period
-        FROM analytics.page_events
-        WHERE website_id = $1
-          AND event_name = 'pageview'
-          AND timestamp >= $2
-          AND timestamp <= $3
-      ),
-      retention_data AS (
-        SELECT
-          vc.cohort_start,
-          ${periodOffsetExpr} AS period_offset,
-          COUNT(DISTINCT va.visitor_id) AS visitors
-        FROM visitor_cohort vc
-        JOIN visitor_activity va ON vc.visitor_id = va.visitor_id
-        GROUP BY vc.cohort_start, period_offset
-      )
-      SELECT
-        cohort_start,
-        period_offset,
-        visitors
-      FROM retention_data
-      ORDER BY cohort_start, period_offset
-      `,
-      [websiteId, dateRange.from.toISOString(), dateRange.to.toISOString()],
+    );
+    const where = and(
+      eq(pageEvents.websiteId, websiteId),
+      eq(pageEvents.eventName, "pageview"),
+      gte(pageEvents.timestamp, dateRange.from),
+      lte(pageEvents.timestamp, dateRange.to),
+      ...this.buildEventFilters(filters),
+      sessionFilters.length
+        ? inArray(
+            pageEvents.sessionId,
+            this.db
+              .select({ id: sessions.id })
+              .from(sessions)
+              .where(and(eq(sessions.websiteId, websiteId), ...sessionFilters)),
+          )
+        : undefined,
     );
 
-    // Process rows into RetentionCohort structure
-    const cohortMap = new Map<
-      string,
-      { visitors: number; periods: Map<number, number> }
-    >();
-
-    for (const row of rows as unknown as Array<{
-      cohort_start: string;
-      period_offset: number;
-      visitors: string;
-    }>) {
-      const cohortDate = new Date(row.cohort_start).toISOString();
-      const period = Number(row.period_offset);
-      const visitors = Number(row.visitors);
-
-      if (!cohortMap.has(cohortDate)) {
-        cohortMap.set(cohortDate, { visitors: 0, periods: new Map() });
-      }
-      const cohort = cohortMap.get(cohortDate)!;
-      cohort.periods.set(period, visitors);
-      if (period === 0) {
-        cohort.visitors = visitors;
-      }
-    }
-
-    const cohorts: RetentionCohort[] = [];
-    for (const [date, data] of cohortMap) {
-      const retention = Array.from(data.periods.entries())
-        .sort(([a], [b]) => a - b)
-        .map(([period, visitors]) => ({
-          period,
-          visitors,
-          percentage: data.visitors > 0 ? (visitors / data.visitors) * 100 : 0,
-        }));
-
-      cohorts.push({ date, visitors: data.visitors, retention });
-    }
-
-    return { granularity, cohorts };
+    // Deduplicate across devices and daily IDs before counting accounts.
+    const rows = await this.db.execute<RetentionRow>(sql`
+      WITH activity AS (
+        SELECT DISTINCT account_id,
+          date_trunc(${granularity}, timestamp AT TIME ZONE 'UTC')::date AS activity_period
+        FROM ${pageEvents}
+        INNER JOIN (${this.identifiedVisitors(websiteId)}) AS identified USING (visitor_id)
+        WHERE ${where}
+      ), cohorts AS (
+        SELECT activity_period,
+          min(activity_period) OVER (PARTITION BY account_id) AS cohort_start
+        FROM activity
+      )
+      SELECT cohort_start::text, activity_period::text, count(*) AS visitors
+      FROM cohorts
+      GROUP BY cohort_start, activity_period
+      ORDER BY cohort_start, activity_period
+    `);
+    return buildRetention(query, rows);
   }
 
   private mapEventToRow(event: PageEvent) {

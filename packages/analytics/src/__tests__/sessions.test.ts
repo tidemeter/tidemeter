@@ -92,6 +92,98 @@ const databases = [
 
 for (const { type, url } of databases) {
   it.skipIf(!url)(
+    `${type} counts only unambiguous accounts across daily visitor IDs`,
+    async () => {
+      const repo = await createAnalyticsRepository(
+        type === "postgresql" ? { type, url } : { type, clickhouseUrl: url },
+      );
+      const websiteId = String(randomInt(1_000_000_000, 2_000_000_000));
+      const range = {
+        from: new Date("2025-08-31T23:00:00Z"),
+        to: new Date("2025-09-04T00:00:00Z"),
+      };
+      const view = (visitorId: string, minutes: number, path: string) =>
+        event(0, path, {
+          websiteId,
+          visitorId,
+          timestamp: new Date(range.from.getTime() + minutes * 60_000),
+          sessionId: `${websiteId}-${visitorId}`,
+        });
+      try {
+        await repo.insertEvents([
+          view("first", 59, "/start"),
+          view("return", 61, "/home"),
+          view("return", 62, "/account"),
+          view("phone", 63, "/home"),
+          view("anonymous", 64, "/other"),
+          view("shared", 3000, "/other"),
+          { ...view("event", 3001, "/other"), eventName: "click" },
+        ]);
+        for (const id of ["first", "return", "phone", "shared", "event"]) {
+          await repo.linkVisitorIdentity(websiteId, id, "alice");
+        }
+        await repo.linkVisitorIdentity(websiteId, "return", "alice");
+        await repo.linkVisitorIdentity(websiteId, "shared", "bob");
+        await repo.linkVisitorIdentity(randomUUID(), "first", "another-site");
+
+        const query = {
+          websiteId,
+          dateRange: range,
+          granularity: "day" as const,
+        };
+        // Sunday to Monday also crosses the UTC month boundary.
+        for (const granularity of ["day", "week", "month"] as const) {
+          const result = await repo.getRetention({ ...query, granularity });
+          expect(result.cohorts).toHaveLength(1);
+          expect(result.cohorts[0].retention).toEqual([
+            { period: 0, visitors: 1, percentage: 100 },
+            { period: 1, visitors: 1, percentage: 100 },
+          ]);
+        }
+        const filtered = await repo.getRetention({
+          ...query,
+          filters: [
+            { property: "url_path", operator: "eq", value: "/account" },
+            { property: "entry_page", operator: "eq", value: "/home" },
+          ],
+        });
+        expect(filtered.cohorts.map((c) => c.date)).toEqual([
+          "2025-09-01T00:00:00.000Z",
+        ]);
+        expect(filtered.cohorts[0].lastPeriod).toBe(3);
+        const noMatchingSession = await repo.getRetention({
+          ...query,
+          filters: [
+            { property: "url_path", operator: "eq", value: "/account" },
+            { property: "entry_page", operator: "eq", value: "/start" },
+          ],
+        });
+        expect(noMatchingSession.cohorts).toEqual([]);
+        const excluded = await repo.getRetention({
+          ...query,
+          filters: [{ property: "url_path", operator: "eq", value: "/other" }],
+        });
+        expect(excluded.cohorts).toEqual([]);
+
+        const visitors = await repo.getVisitors(websiteId, range, 1, 20);
+        expect(
+          visitors.data.find((v) => v.visitorId === "shared")?.userId,
+        ).toBeUndefined();
+        const shared = await repo.getVisitorProfile(websiteId, "shared", range);
+        expect(shared?.visitor.totalSessions).toBe(1);
+        expect(shared?.visitor.userId).toBeUndefined();
+        const alice = await repo.getVisitorSessions(websiteId, "first", range);
+        expect(alice).toHaveLength(4);
+        expect(alice.map((s) => s.sessionId)).not.toContain(
+          `${websiteId}-shared`,
+        );
+      } finally {
+        await repo.close();
+      }
+    },
+  );
+
+  it.skipIf(!url)(
     `${type} reports complete sessions across out-of-order flushes`,
     async () => {
       const repo = await createAnalyticsRepository(

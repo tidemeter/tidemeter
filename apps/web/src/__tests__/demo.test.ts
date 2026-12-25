@@ -17,6 +17,7 @@ import { POST } from "@/app/api/dashboard/websites/[publicId]/funnels/route";
 import { requireWebsiteAccess } from "@/lib/auth";
 import { getDashboard } from "@/lib/dashboard";
 import { DEMO_DOMAIN, DEMO_EMAIL } from "@/lib/demo";
+import { generateSampleTraffic } from "@/lib/seed-demo";
 import { requireWebsitePageAccess } from "@/lib/websites";
 import { proxy } from "@/proxy";
 
@@ -38,6 +39,29 @@ afterEach(() => {
 });
 
 describe("public demo", () => {
+  it("uses daily visitor IDs and links returning accounts across days", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2030-01-03T00:12:00Z"));
+    const { events, identityLinks } = generateSampleTraffic("23");
+    const days = new Map<string, number>();
+    for (const event of events) {
+      const date = Math.floor(event.timestamp.getTime() / 86_400_000);
+      const previous = days.get(event.visitor_id);
+      if (previous) expect(previous).toBe(date);
+      days.set(event.visitor_id, date);
+    }
+
+    const linked = new Set(identityLinks.map((link) => link.visitor_id));
+    expect(linked.size).toBe(identityLinks.length);
+    expect(linked.size).toBeLessThan(days.size);
+    const firstAccount = identityLinks[0].user_id;
+    const visits = identityLinks
+      .filter((link) => link.user_id === firstAccount)
+      .map((link) => days.get(link.visitor_id)!)
+      .sort((a, b) => a - b);
+    expect(visits[1] - visits[0]).toBe(1);
+  });
+
   it("opens only the sample site without a login or a Payload session", async () => {
     const response = proxy(new NextRequest("https://demo.test/"));
     expect(response.status).toBe(200);

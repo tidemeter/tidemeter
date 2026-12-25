@@ -563,7 +563,7 @@ async function main() {
     const lang = pick(LANGUAGES);
     const geo = pick(GEO_LOCATIONS);
     const { browser, browserVersion, os, osVersion, deviceType } = parseUA(ua);
-    const visitorId = hashId(String(websiteId), ip, ua, "seed-salt");
+    const linkedDays = new Set();
 
     // Identified visitors get multiple sessions spread across days
     const isIdentified = i < identifiedCount;
@@ -579,17 +579,7 @@ async function main() {
       sessionCount = 1;
     }
 
-    if (isIdentified) {
-      const identifiedUser = IDENTIFIED_USERS[i % IDENTIFIED_USERS.length];
-      identityLinks.push({
-        website_id: String(websiteId),
-        visitor_id: visitorId,
-        user_id: identifiedUser.userId,
-        linked_at: randomTimestamp(DAYS_BACK),
-      });
-    }
-
-    for (let s = 0; s < sessionCount; s++) {
+    for (let s = 0; s < sessionCount && events.length < EVENT_COUNT; s++) {
       let sessionStart;
       if (isReturning && s > 0) {
         // For returning visitors, spread sessions across different days/weeks
@@ -612,6 +602,21 @@ async function main() {
         }
       } else {
         sessionStart = randomTimestamp(DAYS_BACK);
+      }
+      // Keep each short sample journey within one UTC day.
+      if (sessionStart.getUTCHours() === 23 && sessionStart.getUTCMinutes() >= 45) {
+        sessionStart.setUTCMinutes(44);
+      }
+      const day = sessionStart.toISOString().slice(0, 10);
+      const visitorId = hashId(String(websiteId), ip, ua, day);
+      if (isIdentified && !linkedDays.has(day)) {
+        linkedDays.add(day);
+        identityLinks.push({
+          website_id: String(websiteId),
+          visitor_id: visitorId,
+          user_id: IDENTIFIED_USERS[i].userId,
+          linked_at: sessionStart,
+        });
       }
       const sessionBlock = Math.floor(
         sessionStart.getTime() / (30 * 60 * 1000),
@@ -956,7 +961,7 @@ async function main() {
   );
   console.log(`  The data covers the last ${DAYS_BACK} days.`);
   console.log(
-    `  Visit /${publicId}/visitors to see user journeys for ${identityLinks.length} identified users.`,
+    `  Visit /${publicId}/visitors to see user journeys for ${identifiedCount} identified users.`,
   );
   console.log(`  Visit /${publicId}/retention to see cohort retention grid.\n`);
 }

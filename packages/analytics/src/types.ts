@@ -188,10 +188,12 @@ export interface RetentionCell {
   percentage: number; // % of cohort that returned
 }
 
-/** A single cohort row */
+/** Accounts grouped by their first matching, unambiguously linked pageview in the range. */
 export interface RetentionCohort {
   date: string; // cohort start date (ISO string)
-  visitors: number; // total visitors in this cohort
+  visitors: number; // distinct accounts in this cohort
+  /** Missing cells up to this offset have zero returns. Later periods have not started. */
+  lastPeriod: number;
   retention: RetentionCell[];
 }
 

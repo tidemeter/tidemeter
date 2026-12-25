@@ -24,9 +24,8 @@ import type {
   FunnelStepResult,
   RetentionQuery,
   RetentionResult,
-  RetentionCohort,
-  CohortGranularity,
 } from "../types.js";
+import { buildRetention, type RetentionRow } from "../retention.ts";
 
 interface ClickHouseConfig {
   url: string;
@@ -49,6 +48,16 @@ function rangeParams(websiteId: string, dateRange: DateRange) {
     to: Math.floor(dateRange.to.getTime() / 1000),
   };
 }
+
+// All copies of a link agree even before ReplacingMergeTree merges them.
+// Exclude shared daily IDs before comparing accounts or filtering events.
+const identifiedVisitors = `
+  SELECT visitor_id, min(user_id) AS account_id
+  FROM visitor_identities
+  WHERE website_id = {websiteId:UUID}
+  GROUP BY visitor_id
+  HAVING min(user_id) = max(user_id) AND trimBoth(min(user_id)) != ''
+`;
 
 // Read each session once across all flushes. Include the complete 30-minute
 // blocks at both edges before filtering by the actual session start.
@@ -170,7 +179,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
       .filter((f) => columns[f.property])
       .forEach((f, idx) => {
         const col = columns[f.property];
-        const name = `flt_${idx}`;
+        const name = `${table}_flt_${idx}`;
         switch (f.operator) {
           case "eq":
             parts.push(`AND ${col} = {${name}:String}`);
@@ -535,45 +544,26 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
 
   // ── User Journey Methods ─────────────────────────────────────────
 
-  /**
-   * Resolve all visitorIds linked to the same real user via visitor_identities.
-   * Always returns at least the original visitorId.
-   */
-  private async resolveVisitorIds(
-    websiteId: string,
-    visitorId: string,
-  ): Promise<string[]> {
-    // Step 1: Find userId(s) linked to this visitorId
-    const userIdResult = await this.client.query({
+  private async resolveIdentity(websiteId: string, visitorId: string) {
+    const result = await this.client.query({
       query: `
-        SELECT DISTINCT user_id
-        FROM visitor_identities FINAL
-        WHERE website_id = {websiteId:UUID}
-          AND visitor_id = {visitorId:String}
+        WITH identified AS (${identifiedVisitors})
+        SELECT visitor_id, account_id FROM identified
+        WHERE account_id IN (
+          SELECT account_id FROM identified WHERE visitor_id = {visitorId:String}
+        )
       `,
       query_params: { websiteId: websiteUUID(websiteId), visitorId },
       format: "JSONEachRow",
     });
-    const userIdRows = await userIdResult.json<{ user_id: string }>();
-
-    if (userIdRows.length === 0) return [visitorId];
-
-    // Step 2: Find all visitorIds linked to those userIds
-    const userIds = userIdRows.map((r) => r.user_id);
-    const linkedResult = await this.client.query({
-      query: `
-        SELECT DISTINCT visitor_id
-        FROM visitor_identities FINAL
-        WHERE website_id = {websiteId:UUID}
-          AND user_id IN ({userIds:Array(String)})
-      `,
-      query_params: { websiteId: websiteUUID(websiteId), userIds },
-      format: "JSONEachRow",
-    });
-    const linkedRows = await linkedResult.json<{ visitor_id: string }>();
-
-    const ids = new Set([visitorId, ...linkedRows.map((r) => r.visitor_id)]);
-    return [...ids];
+    const rows = await result.json<{
+      visitor_id: string;
+      account_id: string;
+    }>();
+    return {
+      visitorIds: rows.length ? rows.map((row) => row.visitor_id) : [visitorId],
+      userId: rows[0]?.account_id,
+    };
   }
 
   async linkVisitorIdentity(
@@ -676,10 +666,8 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     if (visitorIds.length > 0) {
       const identityResult = await this.client.query({
         query: `
-          SELECT visitor_id, user_id
-          FROM visitor_identities FINAL
-          WHERE website_id = {websiteId:UUID}
-            AND visitor_id IN ({visitorIds:Array(String)})
+          SELECT visitor_id, account_id AS user_id FROM (${identifiedVisitors})
+          WHERE visitor_id IN ({visitorIds:Array(String)})
         `,
         query_params: { websiteId: websiteUUID(websiteId), visitorIds },
         format: "JSONEachRow",
@@ -717,7 +705,10 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     visitorId: string,
     dateRange: DateRange,
   ): Promise<VisitorProfileResult | null> {
-    const visitorIds = await this.resolveVisitorIds(websiteId, visitorId);
+    const { visitorIds, userId } = await this.resolveIdentity(
+      websiteId,
+      visitorId,
+    );
 
     const visitorParams = { websiteId: websiteUUID(websiteId), visitorIds };
 
@@ -760,23 +751,9 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     if (!row || !row.first_seen || row.first_seen === "1970-01-01 00:00:00")
       return null;
 
-    // Resolve userId
-    const identityResult = await this.client.query({
-      query: `
-        SELECT user_id
-        FROM visitor_identities FINAL
-        WHERE website_id = {websiteId:UUID}
-          AND visitor_id IN ({visitorIds:Array(String)})
-        LIMIT 1
-      `,
-      query_params: visitorParams,
-      format: "JSONEachRow",
-    });
-    const identityRows = await identityResult.json<{ user_id: string }>();
-
     const visitor: VisitorSummary = {
       visitorId,
-      userId: identityRows[0]?.user_id,
+      userId,
       firstSeen: row.first_seen,
       lastSeen: row.last_seen,
       totalSessions: Number(row.total_sessions),
@@ -876,7 +853,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     dateRange: DateRange,
     limit = 50,
   ): Promise<VisitorSession[]> {
-    const visitorIds = await this.resolveVisitorIds(websiteId, visitorId);
+    const { visitorIds } = await this.resolveIdentity(websiteId, visitorId);
 
     // Fetch sessions
     const sessionsResult = await this.client.query({
@@ -1129,114 +1106,53 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
 
   async getRetention(query: RetentionQuery): Promise<RetentionResult> {
     const { websiteId, dateRange, granularity, filters } = query;
-    const filter = this.buildFilterClause(filters, "page_events");
-
-    const truncFn =
+    const events = this.buildFilterClause(filters);
+    const sessions = this.buildFilterClause(
+      filters?.filter(
+        (f) => f.property === "entry_page" || f.property === "exit_page",
+      ),
+      "sessions",
+    );
+    const sessionFilter = sessions.clause
+      ? `AND session_id IN (SELECT id FROM (${sessionQuery()}) WHERE 1 ${sessions.clause})`
+      : "";
+    const truncate =
       granularity === "day"
         ? "toDate"
         : granularity === "week"
           ? "toMonday"
           : "toStartOfMonth";
 
-    const diffFn =
-      granularity === "day"
-        ? "dateDiff('day', cohort_start, activity_period)"
-        : granularity === "week"
-          ? "intDiv(dateDiff('day', cohort_start, activity_period), 7)"
-          : "dateDiff('month', cohort_start, activity_period)";
-
     const result = await this.client.query({
       query: `
-        WITH visitor_cohort AS (
-          SELECT
-            visitor_id,
-            ${truncFn}(min(timestamp)) AS cohort_start
+        WITH activity AS (
+          SELECT DISTINCT account_id, ${truncate}(timestamp, 'UTC') AS activity_period
           FROM page_events
+          INNER JOIN (${identifiedVisitors}) AS identified USING (visitor_id)
           WHERE website_id = {websiteId:UUID}
             AND event_name = 'pageview'
             AND timestamp >= {from:DateTime}
             AND timestamp <= {to:DateTime}
-            ${filter.clause}
-          GROUP BY visitor_id
-        ),
-        visitor_activity AS (
-          SELECT DISTINCT
-            visitor_id,
-            ${truncFn}(timestamp) AS activity_period
-          FROM page_events
-          WHERE website_id = {websiteId:UUID}
-            AND event_name = 'pageview'
-            AND timestamp >= {from:DateTime}
-            AND timestamp <= {to:DateTime}
-            ${filter.clause}
-        ),
-        retention_data AS (
-          SELECT
-            vc.cohort_start,
-            ${diffFn} AS period_offset,
-            uniq(va.visitor_id) AS visitors
-          FROM visitor_cohort vc
-          INNER JOIN visitor_activity va ON vc.visitor_id = va.visitor_id
-          GROUP BY vc.cohort_start, period_offset
+            ${events.clause}
+            ${sessionFilter}
+        ), cohorts AS (
+          SELECT activity_period,
+            min(activity_period) OVER (PARTITION BY account_id) AS cohort_start
+          FROM activity
         )
-        SELECT
-          cohort_start,
-          period_offset,
-          visitors
-        FROM retention_data
-        ORDER BY cohort_start, period_offset
+        SELECT cohort_start, activity_period, count() AS visitors
+        FROM cohorts
+        GROUP BY cohort_start, activity_period
+        ORDER BY cohort_start, activity_period
       `,
       query_params: {
         ...rangeParams(websiteId, dateRange),
-        ...filter.params,
+        ...events.params,
+        ...sessions.params,
       },
       format: "JSONEachRow",
     });
-
-    const rows = await result.json<{
-      cohort_start: string;
-      period_offset: string;
-      visitors: string;
-    }>();
-
-    const cohortMap = new Map<
-      string,
-      { visitors: number; periods: Map<number, number> }
-    >();
-
-    for (const row of rows) {
-      const cohortDate = row.cohort_start;
-      const period = Number(row.period_offset);
-      const visitors = Number(row.visitors);
-
-      if (!cohortMap.has(cohortDate)) {
-        cohortMap.set(cohortDate, { visitors: 0, periods: new Map() });
-      }
-      const cohort = cohortMap.get(cohortDate)!;
-      cohort.periods.set(period, visitors);
-      if (period === 0) {
-        cohort.visitors = visitors;
-      }
-    }
-
-    const cohorts: RetentionCohort[] = [];
-    for (const [date, data] of cohortMap) {
-      const retention = Array.from(data.periods.entries())
-        .sort(([a], [b]) => a - b)
-        .map(([period, visitors]) => ({
-          period,
-          visitors,
-          percentage: data.visitors > 0 ? (visitors / data.visitors) * 100 : 0,
-        }));
-
-      cohorts.push({
-        date: new Date(date).toISOString(),
-        visitors: data.visitors,
-        retention,
-      });
-    }
-
-    return { granularity, cohorts };
+    return buildRetention(query, await result.json<RetentionRow>());
   }
 }
 

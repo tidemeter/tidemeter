@@ -1,8 +1,10 @@
 "use client";
 
-import React, { useMemo, useState, useEffect, useCallback } from "react";
+import React, { useMemo, useState, useEffect } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { parseFilters } from "@/lib/utils/date";
+import { FilterBar } from "./filter-bar";
 import {
   Card,
   CardHeader,
@@ -12,10 +14,7 @@ import {
   cn,
   type DateRange,
 } from "@tidemeter/ui";
-import type {
-  RetentionResult,
-  CohortGranularity,
-} from "@tidemeter/analytics";
+import type { RetentionResult, CohortGranularity } from "@tidemeter/analytics";
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -45,11 +44,13 @@ function formatCohortDate(
   const date = new Date(isoDate);
   if (granularity === "month") {
     return date.toLocaleDateString("en-US", {
+      timeZone: "UTC",
       month: "short",
       year: "numeric",
     });
   }
   return date.toLocaleDateString("en-US", {
+    timeZone: "UTC",
     month: "short",
     day: "numeric",
   });
@@ -72,20 +73,17 @@ function periodLabel(period: number, granularity: CohortGranularity): string {
 function RetentionGrid({ data }: { data: RetentionResult }) {
   if (data.cohorts.length === 0) {
     return (
-      <div className="flex h-48 items-center justify-center text-sm text-gray-500 dark:text-gray-400">
-        No retention data for this period.
+      <div className="px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-400">
+        <p>No identified accounts matched this period and these filters.</p>
+        <p className="mt-2">
+          Call <code>tidemeter.identify(accountId)</code> on each signed-in
+          visit using the same internal account ID.
+        </p>
       </div>
     );
   }
 
-  // Find the max number of periods across all cohorts
-  const maxPeriods = Math.max(
-    ...data.cohorts.map((c) =>
-      c.retention.length > 0
-        ? Math.max(...c.retention.map((r) => r.period))
-        : 0,
-    ),
-  );
+  const maxPeriods = data.cohorts[0].lastPeriod;
   const periods = Array.from({ length: maxPeriods + 1 }, (_, i) => i);
 
   return (
@@ -97,7 +95,7 @@ function RetentionGrid({ data }: { data: RetentionResult }) {
               Cohort
             </th>
             <th className="bg-white px-3 py-2 text-right font-medium text-gray-500 dark:bg-gray-950 dark:text-gray-400">
-              Users
+              Accounts
             </th>
             {periods.map((p) => (
               <th
@@ -127,15 +125,17 @@ function RetentionGrid({ data }: { data: RetentionResult }) {
                   {cohort.visitors.toLocaleString()}
                 </td>
                 {periods.map((p) => {
-                  const cell = retentionMap.get(p);
-                  // No cell at all means the cohort hasn't reached that period
-                  if (!cell) {
+                  if (p > cohort.lastPeriod) {
                     return (
                       <td key={p} className="px-1 py-1">
                         <div className="h-8 rounded" />
                       </td>
                     );
                   }
+                  const cell = retentionMap.get(p) ?? {
+                    visitors: 0,
+                    percentage: 0,
+                  };
 
                   return (
                     <td key={p} className="px-1 py-1">
@@ -144,7 +144,7 @@ function RetentionGrid({ data }: { data: RetentionResult }) {
                           "flex h-8 min-w-[48px] items-center justify-center rounded text-[11px] font-medium tabular-nums",
                           getRetentionColor(cell.percentage),
                         )}
-                        title={`${cell.visitors.toLocaleString()} visitors (${cell.percentage.toFixed(1)}%)`}
+                        title={`${cell.visitors.toLocaleString()} accounts (${cell.percentage.toFixed(1)}%)`}
                       >
                         {cell.percentage.toFixed(1)}%
                       </div>
@@ -165,18 +165,6 @@ function RetentionGrid({ data }: { data: RetentionResult }) {
 function RetentionSummary({ data }: { data: RetentionResult }) {
   if (data.cohorts.length === 0) return null;
 
-  // Calculate average retention for key periods
-  const periodAverages = new Map<number, { sum: number; count: number }>();
-  for (const cohort of data.cohorts) {
-    for (const cell of cohort.retention) {
-      if (cell.period === 0) continue; // Skip period 0 (always 100%)
-      const entry = periodAverages.get(cell.period) ?? { sum: 0, count: 0 };
-      entry.sum += cell.percentage;
-      entry.count++;
-      periodAverages.set(cell.period, entry);
-    }
-  }
-
   // Show key milestones based on granularity
   const milestones =
     data.granularity === "day"
@@ -187,8 +175,16 @@ function RetentionSummary({ data }: { data: RetentionResult }) {
 
   const stats = milestones
     .map((period) => {
-      const entry = periodAverages.get(period);
-      if (!entry || entry.count === 0) return null;
+      let eligible = 0;
+      let returned = 0;
+      for (const cohort of data.cohorts) {
+        if (period > cohort.lastPeriod) continue;
+        eligible += cohort.visitors;
+        returned +=
+          cohort.retention.find((cell) => cell.period === period)?.visitors ??
+          0;
+      }
+      if (!eligible) return null;
       return {
         period,
         label:
@@ -197,10 +193,10 @@ function RetentionSummary({ data }: { data: RetentionResult }) {
             : data.granularity === "week"
               ? `Week ${period}`
               : `Month ${period}`,
-        avg: entry.sum / entry.count,
+        avg: (returned / eligible) * 100,
       };
     })
-    .filter(Boolean) as Array<{ period: number; label: string; avg: number }>;
+    .filter((stat) => stat !== null);
 
   if (stats.length === 0) return null;
 
@@ -288,9 +284,11 @@ export function RetentionPage({
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  const [granularity, setGranularity] = useState<CohortGranularity>(
-    (searchParams.get("granularity") as CohortGranularity) || "week",
-  );
+  const selected = searchParams.get("granularity");
+  const granularity =
+    selected === "month" || selected === "day" ? selected : "week";
+  const filters = parseFilters(new URLSearchParams(searchParams));
+  const filterParam = JSON.stringify(filters);
   const [data, setData] = useState<RetentionResult | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -303,63 +301,42 @@ export function RetentionPage({
     [initialDateRange.from, initialDateRange.to, searchParams],
   );
 
-  const rangeFromMs = currentRange.from.getTime();
-  const rangeToMs = currentRange.to.getTime();
-
-  const fetchRetention = useCallback(async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams({
-        from: currentRange.from.toISOString(),
-        to: currentRange.to.toISOString(),
-        granularity,
-      });
-      const res = await fetch(
-        `/api/stats/${websiteId}/retention?${params.toString()}`,
-        { credentials: "include" },
-      );
-      if (res.ok) {
-        const result: RetentionResult = await res.json();
-        setData(result);
-      }
-    } catch (err) {
-      console.error("Failed to fetch retention data:", err);
-    } finally {
-      setLoading(false);
-    }
-    // currentRange.from/to are derived from these timestamps
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [websiteId, rangeFromMs, rangeToMs, granularity]);
+  const query = new URLSearchParams({
+    from: initialDateRange.from,
+    to: initialDateRange.to,
+    granularity,
+    filters: filterParam,
+  }).toString();
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- data fetch with loading state
-    fetchRetention();
-  }, [fetchRetention]);
+    const controller = new AbortController();
+    async function fetchRetention() {
+      setLoading(true);
+      try {
+        const res = await fetch(`/api/stats/${websiteId}/retention?${query}`, {
+          credentials: "include",
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error("Failed to load retention");
+        const result: RetentionResult = await res.json();
+        if (!controller.signal.aborted) setData(result);
+      } catch {
+        if (!controller.signal.aborted) setData(null);
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }
+    void fetchRetention();
+    return () => controller.abort();
+  }, [websiteId, query]);
 
-  const handleDateChange = useCallback(
-    (range: DateRange) => {
-      const params = new URLSearchParams();
-      params.set("from", range.from.toISOString());
-      params.set("to", range.to.toISOString());
-      params.set("label", range.label);
-      params.set("granularity", granularity);
-      router.push(`${pathname}?${params.toString()}`);
-    },
-    [router, pathname, granularity],
-  );
-
-  const handleGranularityChange = useCallback(
-    (g: CohortGranularity) => {
-      setGranularity(g);
-      const params = new URLSearchParams();
-      params.set("from", currentRange.from.toISOString());
-      params.set("to", currentRange.to.toISOString());
-      params.set("label", currentRange.label);
-      params.set("granularity", g);
-      router.push(`${pathname}?${params.toString()}`);
-    },
-    [router, pathname, currentRange],
-  );
+  function updateReport(changes: Record<string, string>) {
+    const params = new URLSearchParams(query);
+    params.set("label", currentRange.label);
+    for (const [key, value] of Object.entries(changes)) params.set(key, value);
+    if (params.get("filters") === "[]") params.delete("filters");
+    router.push(`${pathname}?${params}`);
+  }
 
   return (
     <div className="space-y-6">
@@ -384,11 +361,32 @@ export function RetentionPage({
         <div className="flex items-center gap-3">
           <GranularityPicker
             value={granularity}
-            onChange={handleGranularityChange}
+            onChange={(value) => updateReport({ granularity: value })}
           />
-          <DateRangePicker value={currentRange} onChange={handleDateChange} />
+          <DateRangePicker
+            value={currentRange}
+            onChange={(range) =>
+              updateReport({
+                from: range.from.toISOString(),
+                to: range.to.toISOString(),
+                label: range.label,
+              })
+            }
+          />
         </div>
       </div>
+
+      <p className="text-sm text-gray-600 dark:text-gray-400">
+        Each account starts in the UTC period of its first matching pageview in
+        this range. Anonymous IDs change daily. Only IDs linked to exactly one
+        account on this site count toward retention.
+      </p>
+      <FilterBar
+        filters={filters}
+        onFiltersChange={(next) =>
+          updateReport({ filters: JSON.stringify(next) })
+        }
+      />
 
       {/* Content */}
       {loading ? (
