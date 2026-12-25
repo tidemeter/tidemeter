@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.1.25](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.24...tidemeter-v0.1.25) (2026-12-25)
+
+
+### Features
+
+* add arm64 docker image support ([c7d18c0](https://github.com/tidemeter/tidemeter/commit/c7d18c07128e618ada361f8f4974436ac3b9779b))
+* add automatic analytics retention and website history deletion ([522ea57](https://github.com/tidemeter/tidemeter/commit/522ea57f2ae63981bbb3a33c3e4a167fd37dc82f))
+* enforce website-specific privacy rules during event collection ([40eb675](https://github.com/tidemeter/tidemeter/commit/40eb675920ae41049ecde7d13ac5211abd4e8a01))
+* manage collection privacy in website settings ([5414075](https://github.com/tidemeter/tidemeter/commit/541407541afba79c5aec9eb9476df85ca0939363))
+* sanitize sensitive URLs and referrers in the tracking script ([4af69e3](https://github.com/tidemeter/tidemeter/commit/4af69e35a009b5eb20a3b4e407f008c78fe2a304))
+
+
+### Bug Fixes
+
+* enforce website permissions and normalize website settings ([d451ba9](https://github.com/tidemeter/tidemeter/commit/d451ba9b4e3805fa545f391fd506c946508f3087))
+* enforce website permissions when managing funnels ([63c78a4](https://github.com/tidemeter/tidemeter/commit/63c78a420f1837c10bf38a7abcd4f26cfe51052f))
+* filter consistency ([5864ada](https://github.com/tidemeter/tidemeter/commit/5864adad1346b3ce86af53d0d1155ed8abbb3038))
+* funnel conversion accuracy ([05e9979](https://github.com/tidemeter/tidemeter/commit/05e997945933577dab67ae45d980815f44cbaa69))
+* retention accuracy ([c2f32c3](https://github.com/tidemeter/tidemeter/commit/c2f32c3abe58f52e11644b057b51e3b37f7adab8))
+
 ## [0.1.24](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.23...tidemeter-v0.1.24) (2026-12-25)
 
 
