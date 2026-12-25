@@ -22,6 +22,7 @@ interface FunnelDefinition {
 }
 
 interface FunnelsPageProps {
+  isReadOnly?: boolean;
   websiteId: string;
   websiteName: string;
   dateRange: { from: string; to: string };
@@ -387,6 +388,7 @@ function FunnelDialog({
 // ── Main Funnels Page ────────────────────────────────────────────────
 
 export function FunnelsPage({
+  isReadOnly = false,
   websiteId,
   websiteName,
   dateRange,
@@ -551,6 +553,7 @@ export function FunnelsPage({
               variant="secondary"
               size="sm"
               onClick={() => setShowCreate(true)}
+              disabled={isReadOnly}
             >
               <svg
                 className="mr-1 h-3.5 w-3.5"
@@ -587,7 +590,8 @@ export function FunnelsPage({
                     <button
                       type="button"
                       onClick={() => setShowEdit(true)}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-primary-400"
+                      disabled={isReadOnly}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-gray-500 transition-colors disabled:pointer-events-none disabled:opacity-50 hover:bg-gray-100 hover:text-primary-600 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-primary-400"
                       title="Edit funnel"
                     >
                       <svg
@@ -608,7 +612,8 @@ export function FunnelsPage({
                     <button
                       type="button"
                       onClick={handleDeleteFunnel}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:text-gray-400 dark:hover:bg-red-500/10 dark:hover:text-red-400"
+                      disabled={isReadOnly}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-gray-500 transition-colors disabled:pointer-events-none disabled:opacity-50 hover:bg-red-50 hover:text-red-600 dark:text-gray-400 dark:hover:bg-red-500/10 dark:hover:text-red-400"
                       title="Delete funnel"
                     >
                       <svg
@@ -662,13 +667,16 @@ export function FunnelsPage({
                 No funnels yet
               </p>
               <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
-                Create a funnel to track conversion through a series of steps
+                {isReadOnly
+                  ? "Creating funnels is disabled in this demo."
+                  : "Create a funnel to track conversion through a series of steps"}
               </p>
               <Button
                 variant="secondary"
                 size="sm"
                 className="mt-5"
                 onClick={() => setShowCreate(true)}
+                disabled={isReadOnly}
               >
                 Create Your First Funnel
               </Button>

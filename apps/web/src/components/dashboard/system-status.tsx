@@ -59,7 +59,7 @@ function StatusLabel({ status }: { status: CheckStatus }) {
   );
 }
 
-export function SystemStatus() {
+export function SystemStatus({ isDemoMode }: { isDemoMode: boolean }) {
   const [checks, setChecks] = useState<StatusCheck[]>([
     {
       name: "API Server",
@@ -151,7 +151,11 @@ export function SystemStatus() {
         description: "User authentication service",
         status: res.ok ? "operational" : "degraded",
         responseTime: elapsed,
-        detail: res.ok ? `Session valid (${elapsed}ms)` : `HTTP ${res.status}`,
+        detail: !res.ok
+          ? `HTTP ${res.status}`
+          : isDemoMode
+            ? "Sign-in disabled in the demo"
+            : `Session valid (${elapsed}ms)`,
       });
     } catch {
       results.push({
@@ -165,7 +169,7 @@ export function SystemStatus() {
     setChecks(results);
     setLastChecked(new Date());
     setIsRefreshing(false);
-  }, []);
+  }, [isDemoMode]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial health check kicked off on mount

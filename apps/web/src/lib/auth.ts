@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
-import { headers } from "next/headers";
-import { getPayload } from "payload";
-import config from "@payload-config";
-import { resolveWebsite, canAccessWebsite } from "@/lib/websites";
+import { getDashboardUser } from "./dashboard";
+import { isDemoMode } from "./demo";
+import { getAccessibleWebsite } from "./websites";
 
 type AuthSuccess = {
   user: { id: string; roles: string[] };
@@ -19,34 +18,32 @@ type AuthResult = AuthSuccess | AuthFailure;
  * id. On success returns the user plus the canonical numeric `websiteId` to use
  * for analytics queries; on failure returns a NextResponse to return directly.
  */
-export async function requireWebsiteAccess(param: string): Promise<AuthResult> {
-  const payload = await getPayload({ config });
-  const hdrs = await headers();
-  const { user } = await payload.auth({ headers: hdrs });
+export async function requireWebsiteAccess(
+  param: string,
+  access: "read" | "write" = "read",
+): Promise<AuthResult> {
+  if (isDemoMode() && access === "write") {
+    return {
+      error: NextResponse.json({ error: "Demo is read-only" }, { status: 403 }),
+    };
+  }
 
+  const user = await getDashboardUser();
   if (!user) {
     return {
       error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     };
   }
 
-  const roles = (user as unknown as { roles?: string[] }).roles ?? [];
-
-  const website = await resolveWebsite(param);
+  const website = await getAccessibleWebsite(user, param);
   if (!website) {
     return {
       error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
     };
   }
 
-  if (!(await canAccessWebsite({ id: user.id, roles }, website))) {
-    return {
-      error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
-    };
-  }
-
   return {
-    user: { id: String(user.id), roles },
+    user: { id: String(user.id), roles: user.roles ?? [] },
     websiteId: String(website.id),
   };
 }

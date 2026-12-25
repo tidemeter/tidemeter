@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getPayload } from "payload";
 import config from "@payload-config";
 import { requireWebsiteAccess } from "@/lib/auth";
+import { isDemoMode } from "@/lib/demo";
 
 type Ctx = { params: Promise<{ publicId: string }> };
 
@@ -24,13 +25,13 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
   return NextResponse.json({
     name: w.name,
     domain: w.domain,
-    shareId: w.shareId ?? null,
+    shareId: isDemoMode() ? null : w.shareId ?? null,
   });
 }
 
 export async function PATCH(req: NextRequest, { params }: Ctx) {
   const { publicId } = await params;
-  const auth = await requireWebsiteAccess(publicId);
+  const auth = await requireWebsiteAccess(publicId, "write");
   if ("error" in auth) return auth.error;
   const body = await req.json().catch(() => ({}));
   const data: Record<string, unknown> = {};
@@ -57,7 +58,7 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
 
 export async function DELETE(_req: NextRequest, { params }: Ctx) {
   const { publicId } = await params;
-  const auth = await requireWebsiteAccess(publicId);
+  const auth = await requireWebsiteAccess(publicId, "write");
   if ("error" in auth) return auth.error;
   const payload = await getPayload({ config });
   await payload.delete({

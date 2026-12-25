@@ -5,7 +5,7 @@ import { postgresAdapter } from "@payloadcms/db-postgres";
 import { lexicalEditor } from "@payloadcms/richtext-lexical";
 import { runMigrations, runClickHouseMigrations } from "@tidemeter/analytics";
 import { buildEmailAdapter } from "./lib/email";
-import { seedDemoData } from "./lib/seed-demo";
+import { isDemoMode } from "./lib/demo";
 import { Users } from "./payload/collections/users";
 import { Websites } from "./payload/collections/websites";
 import { Teams } from "./payload/collections/teams";
@@ -108,8 +108,9 @@ export default buildConfig({
       }
     }
 
-    if (process.env.DEMO_MODE === "true") {
+    if (isDemoMode()) {
       try {
+        const { seedDemoData } = await import("./lib/seed-demo");
         await seedDemoData(payload);
       } catch (err) {
         console.error("[payload:onInit] Demo seed failed:", err);

@@ -38,5 +38,6 @@ export {
 export {
   seedAnalyticsData,
   hasAnalyticsData,
+  refreshDemoDates,
   type SeedAnalyticsInput,
 } from "./seed-helpers.js";

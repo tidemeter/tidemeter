@@ -149,14 +149,16 @@ export function AddWebsiteDialog({
             )}
 
             <div className="flex justify-end gap-3">
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={handleClose}
-                disabled={submitting}
-              >
-                Cancel
-              </Button>
+              {!isDemoMode && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={handleClose}
+                  disabled={submitting}
+                >
+                  Cancel
+                </Button>
+              )}
               <Button type="submit" disabled={submitting}>
                 {isDemoMode
                   ? "Close"

@@ -1,3 +1,4 @@
+import { isDemoMode } from "@/lib/demo";
 import { notFound } from "next/navigation";
 import { requireWebsitePageAccess } from "@/lib/websites";
 import { WebsiteSettings } from "@/components/dashboard/website-settings";
@@ -12,5 +13,7 @@ export default async function WebsiteSettingsPage({ params }: Props) {
   const access = await requireWebsitePageAccess(websiteParam, "/settings");
   if (!access) notFound();
 
-  return <WebsiteSettings publicId={access.publicId} />;
+  return (
+    <WebsiteSettings publicId={access.publicId} isReadOnly={isDemoMode()} />
+  );
 }

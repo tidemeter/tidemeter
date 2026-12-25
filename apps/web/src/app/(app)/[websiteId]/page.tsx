@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { requireWebsitePageAccess } from "@/lib/websites";
+import { isDemoMode } from "@/lib/demo";
 import { getAnalyticsRepository } from "@/lib/analytics";
 import { inferInterval } from "@/lib/utils/date";
 import { AnalyticsOverview } from "@/components/analytics/overview";
@@ -123,7 +124,7 @@ export default async function WebsiteAnalyticsPage({
     repo.getStats(previousQuery),
     repo.getTimeSeries(query, interval),
     repo.getTimeSeries(previousQuery, interval),
-    repo.getActiveVisitors(websiteId),
+    isDemoMode() ? null : repo.getActiveVisitors(websiteId),
     ...BREAKDOWN_PROPERTIES.map((property) =>
       repo.getBreakdown(query, property, 10),
     ),

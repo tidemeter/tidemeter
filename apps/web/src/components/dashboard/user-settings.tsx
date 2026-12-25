@@ -188,8 +188,7 @@ export function UserSettings({ user, isReadOnly = false }: UserSettingsProps) {
 
       {isReadOnly && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-800/60 dark:bg-amber-900/20 dark:text-amber-300">
-          Demo account is read-only in demo mode. Profile and password changes
-          are disabled.
+          Profile, password and account changes are disabled in this demo.
         </div>
       )}
 
@@ -326,7 +325,7 @@ export function UserSettings({ user, isReadOnly = false }: UserSettingsProps) {
               <Button
                 variant="danger"
                 onClick={handleDeleteAccount}
-                disabled={deleting}
+                disabled={isReadOnly || deleting}
               >
                 {deleting
                   ? "Deleting…"

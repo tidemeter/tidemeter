@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isDemoMode } from "@/lib/demo";
 
 /** Paths that match exactly (no subpaths allowed). */
 const EXACT_PUBLIC = new Set(["/login", "/t.js"]);
@@ -11,6 +12,14 @@ const STATIC_PUBLIC = ["/favicon.ico", "/icon", "/apple-icon"];
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  if (isDemoMode()) {
+    if (pathname === "/admin" || pathname.startsWith("/admin/")) {
+      return new NextResponse(null, { status: 404 });
+    }
+    // Dashboard pages and APIs check access to the sample site themselves.
+    return NextResponse.next();
+  }
 
   if (
     EXACT_PUBLIC.has(pathname) ||

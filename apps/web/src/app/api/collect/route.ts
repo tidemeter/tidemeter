@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getPayload } from "payload";
 import config from "@payload-config";
 import { processEvent } from "@/lib/ingestion/processor";
+import { isDemoMode } from "@/lib/demo";
 import { getCachedWebsite, setCachedWebsite } from "@/lib/website-cache";
 
 // Valid website lookups are cached (in @/lib/website-cache) for 5 minutes to
@@ -180,6 +181,13 @@ function corsHeaders(origin: string | null): Record<string, string> {
 export async function POST(request: NextRequest) {
   const origin = request.headers.get("origin");
   const headers = corsHeaders(origin);
+
+  if (isDemoMode()) {
+    return NextResponse.json(
+      { error: "Tracking is disabled in demo mode" },
+      { status: 403, headers },
+    );
+  }
 
   try {
     const ip = getClientIp(request);

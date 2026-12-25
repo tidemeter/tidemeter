@@ -7,6 +7,7 @@ import {
   StatCard,
   DateRangePicker,
   Button,
+  cn,
   type DateRange,
 } from "@tidemeter/ui";
 import { TimeSeriesChart } from "./time-series-chart";
@@ -31,7 +32,7 @@ interface AnalyticsOverviewProps {
   timeSeries: TimeSeriesResult;
   previousTimeSeries: TimeSeriesResult;
   breakdowns: Record<BreakdownProperty, BreakdownResult>;
-  activeVisitors: number;
+  activeVisitors: number | null;
   filters: StatsFilter[];
 }
 
@@ -182,9 +183,19 @@ export function AnalyticsOverview({
               Analytics Dashboard
             </p>
           </div>
-          <ActiveVisitorsBadge websiteId={websiteId} initial={activeVisitors} />
+          {activeVisitors !== null && (
+            <ActiveVisitorsBadge
+              websiteId={websiteId}
+              initial={activeVisitors}
+            />
+          )}
         </div>
-        <div className="flex items-center gap-3">
+        <div
+          className={cn(
+            "flex items-center gap-3",
+            activeVisitors === null && "flex-wrap",
+          )}
+        >
           <Link href={`/${websiteId}/visitors`}>
             <Button variant="secondary" size="sm">
               <svg

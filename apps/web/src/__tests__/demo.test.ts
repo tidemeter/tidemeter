@@ -1,0 +1,170 @@
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const payload = vi.hoisted(() => ({ auth: vi.fn(), find: vi.fn() }));
+const refreshDemoDates = vi.hoisted(() => vi.fn());
+vi.mock("@tidemeter/analytics", () => ({ refreshDemoDates }));
+vi.mock("payload", () => ({ getPayload: () => payload }));
+vi.mock("@payload-config", () => ({ default: {} }));
+vi.mock("next/headers", () => ({ headers: () => new Headers() }));
+
+import { PATCH, DELETE } from "@/app/api/dashboard/websites/[publicId]/route";
+import { POST } from "@/app/api/dashboard/websites/[publicId]/funnels/route";
+import { requireWebsiteAccess } from "@/lib/auth";
+import { getDashboard } from "@/lib/dashboard";
+import { DEMO_DOMAIN, DEMO_EMAIL } from "@/lib/demo";
+import { requireWebsitePageAccess } from "@/lib/websites";
+import { proxy } from "@/proxy";
+
+const user = { id: 7, email: DEMO_EMAIL, roles: ["user"] };
+const sample = { id: 23, publicId: "samplePublicSite", domain: DEMO_DOMAIN };
+
+beforeEach(() => {
+  vi.stubEnv("DEMO_MODE", "true");
+  vi.stubEnv("ANALYTICS_DATABASE_URL", "postgres://demo");
+  payload.find.mockImplementation(({ collection }) => ({
+    docs: collection === "users" ? [user] : [sample],
+  }));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.resetAllMocks();
+});
+
+describe("public demo", () => {
+  it("opens only the sample site without a login or a Payload session", async () => {
+    const response = proxy(new NextRequest("https://demo.test/"));
+    expect(response.status).toBe(200);
+    expect(response.cookies.getAll()).toHaveLength(0);
+    const dashboard = await getDashboard();
+    expect(dashboard.websites).toMatchObject([
+      { id: sample.publicId, domain: DEMO_DOMAIN },
+    ]);
+    expect(payload.auth).not.toHaveBeenCalled();
+    expect(payload.find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        collection: "websites",
+        overrideAccess: false,
+        where: {
+          createdBy: { equals: user.id },
+          team: { exists: false },
+          domain: { equals: DEMO_DOMAIN },
+          isActive: { equals: true },
+        },
+      }),
+    );
+  });
+
+  it("refreshes on the first visit each day without restarting the server", async () => {
+    vi.useFakeTimers();
+    for (const date of [
+      "2030-01-01",
+      "2030-01-02",
+      "2030-07-01",
+      "2031-07-01",
+    ]) {
+      vi.setSystemTime(new Date(date));
+      await getDashboard();
+      await requireWebsiteAccess(sample.publicId);
+    }
+    expect(refreshDemoDates).toHaveBeenCalledTimes(4);
+    expect(refreshDemoDates).toHaveBeenCalledWith(
+      "postgres://demo",
+      String(sample.id),
+    );
+  });
+
+  it("uses the same site restrictions for pages and stats", async () => {
+    expect(await requireWebsitePageAccess(sample.publicId)).toMatchObject({
+      numericId: String(sample.id),
+    });
+    expect(await requireWebsiteAccess(sample.publicId)).toMatchObject({
+      websiteId: String(sample.id),
+    });
+    for (const id of ["unrelatedWebsite", String(sample.id)]) {
+      expect(await requireWebsitePageAccess(id)).toBeNull();
+      expect(await requireWebsiteAccess(id)).toMatchObject({
+        error: { status: 403 },
+      });
+    }
+  });
+
+  it("never uses an admin as the public demo user", async () => {
+    payload.find.mockResolvedValueOnce({
+      docs: [{ ...user, roles: ["admin"] }],
+    });
+    await expect(getDashboard()).rejects.toThrow("non-admin");
+  });
+
+  it.each([
+    ["PATCH", PATCH],
+    ["DELETE", DELETE],
+    ["POST", POST],
+  ] as const)(
+    "rejects dashboard %s requests before accessing Payload",
+    async (method, handler) => {
+      const suffix = method === "POST" ? "/funnels" : "";
+      const request = new NextRequest(
+        `https://demo.test/api/dashboard/websites/${sample.publicId}${suffix}`,
+        { method },
+      );
+      const result = await handler(request, {
+        params: Promise.resolve({ publicId: sample.publicId }),
+      });
+      expect(result.status).toBe(403);
+      expect(payload.find).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe.each([undefined, "false"])("DEMO_MODE=%s", (mode) => {
+  beforeEach(() => {
+    vi.stubEnv("DEMO_MODE", mode);
+  });
+
+  it("requires authentication and leaves the admin login available", async () => {
+    payload.auth.mockResolvedValue({ user: null });
+    const response = proxy(new NextRequest("https://demo.test/"));
+    expect(response.headers.get("location")).toBe("https://demo.test/login");
+    expect(proxy(new NextRequest("https://demo.test/admin")).status).toBe(200);
+    expect(await requireWebsiteAccess(sample.publicId)).toMatchObject({
+      error: { status: 401 },
+    });
+    expect(payload.find).not.toHaveBeenCalled();
+  });
+
+  it("uses the signed-in user and allows normal website edits without refreshing samples", async () => {
+    const owner = { id: 8, email: "owner@example.com", roles: ["user"] };
+    const site = { id: 12, publicId: "personalSite", createdBy: owner.id };
+    payload.auth.mockResolvedValue({ user: owner });
+    payload.find.mockResolvedValue({ docs: [site] });
+
+    expect(await getDashboard()).toMatchObject({
+      demo: false,
+      user: { email: owner.email },
+      websites: [{ id: site.publicId }],
+    });
+    expect(payload.find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        collection: "websites",
+        user: owner,
+        limit: 100,
+      }),
+    );
+    expect(await requireWebsiteAccess(site.publicId, "write")).toMatchObject({
+      websiteId: String(site.id),
+    });
+    expect(refreshDemoDates).not.toHaveBeenCalled();
+  });
+
+  it("denies access to another user's personal site", async () => {
+    payload.auth.mockResolvedValue({ user });
+    payload.find.mockResolvedValue({ docs: [{ ...sample, createdBy: 99 }] });
+    expect(await requireWebsitePageAccess(sample.publicId)).toBeNull();
+    expect(await requireWebsiteAccess(sample.publicId)).toMatchObject({
+      error: { status: 403 },
+    });
+  });
+});

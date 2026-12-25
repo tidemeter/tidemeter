@@ -255,6 +255,7 @@ function getInitials(user: { displayName?: string; email: string }): string {
 export function DashboardShell({
   children,
   user,
+  isDemoMode = false,
   websites = [],
 }: {
   children: React.ReactNode;
@@ -346,9 +347,9 @@ export function DashboardShell({
         }
       >
         <div className="space-y-1">
-          <SidebarItem href="/" active={isHome}>
+          <SidebarItem href={isDemoMode ? "/dashboard" : "/"} active={isHome}>
             <DashboardIcon />
-            Dashboard
+            {isDemoMode ? "Websites" : "Dashboard"}
           </SidebarItem>
 
           {/* Site selector — shown when there are websites */}
@@ -415,6 +416,15 @@ export function DashboardShell({
                 <RetentionIcon />
                 Retention
               </SidebarItem>
+              {isDemoMode && (
+                <SidebarItem
+                  href={`/${websiteId}/settings`}
+                  active={pathname === `/${websiteId}/settings`}
+                >
+                  <CodeIcon />
+                  Website Settings
+                </SidebarItem>
+              )}
             </>
           ) : (
             <div
@@ -438,7 +448,7 @@ export function DashboardShell({
 
           <SidebarItem href="/settings" active={isSettings}>
             <SettingsIcon />
-            Settings
+            {isDemoMode ? "Account Settings" : "Settings"}
           </SidebarItem>
         </div>
       </Sidebar>
@@ -454,7 +464,13 @@ export function DashboardShell({
             <HamburgerIcon />
           </button>
 
-          <div className="hidden text-sm text-gray-400 lg:block dark:text-gray-500" />
+          {isDemoMode ? (
+            <div className="text-xs text-gray-500 dark:text-gray-400">
+              Read-only demo · Sample data
+            </div>
+          ) : (
+            <div className="hidden text-sm text-gray-400 lg:block dark:text-gray-500" />
+          )}
 
           <div className="relative flex items-center gap-3" ref={menuRef}>
             <ThemeToggle />
@@ -487,13 +503,15 @@ export function DashboardShell({
                     )}
                   </div>
                 )}
-                <button
-                  type="button"
-                  onClick={logout}
-                  className="flex w-full cursor-pointer items-center gap-2 px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
-                >
-                  Sign out
-                </button>
+                {!isDemoMode && (
+                  <button
+                    type="button"
+                    onClick={logout}
+                    className="flex w-full cursor-pointer items-center gap-2 px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
+                  >
+                    Sign out
+                  </button>
+                )}
               </div>
             )}
           </div>

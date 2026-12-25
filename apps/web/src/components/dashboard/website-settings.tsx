@@ -16,6 +16,7 @@ interface WebsiteSettingsProps {
   /** Public tracking id, used in the snippet, dashboard URLs and the
    *  publicId-keyed dashboard API (so the numeric id never reaches the browser). */
   publicId: string;
+  isReadOnly?: boolean;
 }
 
 interface WebsiteData {
@@ -27,7 +28,10 @@ interface WebsiteData {
   shareId?: string | null;
 }
 
-export function WebsiteSettings({ publicId }: WebsiteSettingsProps) {
+export function WebsiteSettings({
+  publicId,
+  isReadOnly = false,
+}: WebsiteSettingsProps) {
   const router = useRouter();
   const [copied, setCopied] = useState(false);
   const [name, setName] = useState("");
@@ -68,8 +72,12 @@ export function WebsiteSettings({ publicId }: WebsiteSettingsProps) {
 
   // The public tracking id goes into the snippet and dashboard URLs and keys
   // the publicId-based dashboard API.
-  const trackingId = publicId;
-  const trackingSnippet = `<script defer data-website-id="${trackingId}" src="${typeof window !== "undefined" ? window.location.origin : ""}/t.js"></script>`;
+  const origin = isReadOnly
+    ? "https://analytics.example.com"
+    : typeof window !== "undefined"
+      ? window.location.origin
+      : "";
+  const trackingSnippet = `<script defer data-website-id="${publicId}" src="${origin}/t.js"></script>`;
 
   function handleCopy() {
     navigator.clipboard.writeText(trackingSnippet);
@@ -79,6 +87,7 @@ export function WebsiteSettings({ publicId }: WebsiteSettingsProps) {
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    if (isReadOnly) return;
     setMessage(null);
     setSaving(true);
     try {
@@ -209,6 +218,7 @@ export function WebsiteSettings({ publicId }: WebsiteSettingsProps) {
               </label>
               <input
                 id="site-name"
+                disabled={isReadOnly}
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -224,6 +234,7 @@ export function WebsiteSettings({ publicId }: WebsiteSettingsProps) {
               </label>
               <input
                 id="site-domain"
+                disabled={isReadOnly}
                 type="text"
                 value={domain}
                 onChange={(e) => setDomain(e.target.value)}
@@ -232,7 +243,7 @@ export function WebsiteSettings({ publicId }: WebsiteSettingsProps) {
               />
             </div>
             <div className="flex justify-end">
-              <Button type="submit" disabled={saving}>
+              <Button type="submit" disabled={isReadOnly || saving}>
                 {saving ? "Saving…" : "Save Changes"}
               </Button>
             </div>
@@ -247,11 +258,17 @@ export function WebsiteSettings({ publicId }: WebsiteSettingsProps) {
         </CardHeader>
         <CardContent>
           <p className="mb-3 text-sm text-gray-600 dark:text-gray-300">
-            Add this snippet to the{" "}
-            <code className="rounded bg-gray-100 px-1 py-0.5 text-xs dark:bg-gray-800">
-              &lt;head&gt;
-            </code>{" "}
-            section of your website:
+            {isReadOnly ? (
+              "Example only. The demo uses sample data and does not collect visits."
+            ) : (
+              <>
+                Add this snippet to the{" "}
+                <code className="rounded bg-gray-100 px-1 py-0.5 text-xs dark:bg-gray-800">
+                  &lt;head&gt;
+                </code>{" "}
+                section of your website:
+              </>
+            )}
           </p>
           <div className="relative">
             <pre className="overflow-x-auto rounded-lg bg-gray-900 p-4 text-sm text-gray-100">
@@ -261,6 +278,7 @@ export function WebsiteSettings({ publicId }: WebsiteSettingsProps) {
               variant="secondary"
               size="sm"
               className="absolute right-2 top-2"
+              disabled={isReadOnly}
               onClick={handleCopy}
             >
               {copied ? "Copied!" : "Copy"}
@@ -300,7 +318,7 @@ export function WebsiteSettings({ publicId }: WebsiteSettingsProps) {
               </div>
               <Button
                 variant="secondary"
-                disabled={togglingShare}
+                disabled={isReadOnly || togglingShare}
                 onClick={async () => {
                   setTogglingShare(true);
                   try {
@@ -324,7 +342,7 @@ export function WebsiteSettings({ publicId }: WebsiteSettingsProps) {
             </div>
           ) : (
             <Button
-              disabled={togglingShare}
+              disabled={isReadOnly || togglingShare}
               onClick={async () => {
                 setTogglingShare(true);
                 try {
@@ -389,7 +407,7 @@ export function WebsiteSettings({ publicId }: WebsiteSettingsProps) {
               <Button
                 variant="danger"
                 onClick={handleDelete}
-                disabled={deleting}
+                disabled={isReadOnly || deleting}
               >
                 {deleting
                   ? "Deleting…"

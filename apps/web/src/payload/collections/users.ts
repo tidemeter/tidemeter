@@ -1,8 +1,12 @@
 import type { CollectionConfig } from "payload";
+import { DEMO_EMAIL, isDemoMode } from "@/lib/demo";
 
 export const Users: CollectionConfig = {
   slug: "users",
-  auth: true,
+  // Keep the schema identical, but don't accept logins or old demo cookies.
+  auth: isDemoMode()
+    ? { disableLocalStrategy: { enableFields: true, optionalPassword: true } }
+    : true,
   admin: {
     useAsTitle: "email",
     defaultColumns: ["email", "displayName", "roles"],
@@ -60,10 +64,7 @@ export const Users: CollectionConfig = {
 
       if (isAdmin) return true;
 
-      const isReadOnlyDemoUser =
-        process.env.DEMO_MODE === "true" && req.user?.email === "demo@demo.com";
-
-      if (isReadOnlyDemoUser) return false;
+      if (isDemoMode() && req.user?.email === DEMO_EMAIL) return false;
 
       if (req.user) return { id: { equals: req.user.id } };
       return false;

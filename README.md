@@ -18,7 +18,7 @@ TideMeter is an open-source alternative to Google Analytics for developers and s
 
 </div>
 
-In the [live demo](https://demo.tidemeter.com), use the credentials on the login page and open **Demo Website → Funnels → Signup Flow**. You can see how many visitors reached the pricing page and how many went on to sign up.
+The [demo](https://demo.tidemeter.com) opens **Demo Website** without signing in. Select **Funnels → Signup Flow** to see how many sample visitors reached the pricing page and went on to sign up.
 
 ## Features
 
@@ -131,13 +131,13 @@ docker compose -f docker/docker-compose.yml up -d --wait
 
 ### Demo mode
 
-To try TideMeter with sample data, use the demo overlay on a separate local installation. It creates a demo account with public credentials (`demo@demo.com` / `demodemo`), a sample website, about 1,500 events across 90 days, and three funnels. Restarts skip existing data.
+Use the demo overlay on a separate PostgreSQL installation. The dashboard is public and read-only. Sign-in, admin access and event collection are disabled.
 
 ```bash
 docker compose -f docker/docker-compose.yml -f docker/docker-compose.demo.yml up -d
 ```
 
-Open the [local dashboard](http://localhost:3700) and sign in with the demo credentials. Keep demo mode off on installations that contain real data.
+Open the [local dashboard](http://localhost:3700) to explore **Demo Website** (`demo.example.com`). It has 1,500 simulated events across 90 days, including locations, campaigns, returning visitors and three funnels. The first visit each day brings the sample dates up to date, even after a long break. Select **Websites → Add Website** to preview setup.
 
 ### ClickHouse mode
 
@@ -169,7 +169,7 @@ See [`apps/web/.env.example`](apps/web/.env.example) for examples. Local develop
 | `NEXT_PUBLIC_APP_URL` | Public address of your TideMeter instance | `http://localhost:3700` in Compose |
 | `ANALYTICS_DB_TYPE` | Event storage engine, `postgresql` or `clickhouse` | `postgresql` |
 | `ANALYTICS_DATABASE_URL` | Optional separate PostgreSQL database for events | `DATABASE_URL` |
-| `DEMO_MODE` | Create the demo account and sample data | `false` |
+| `DEMO_MODE` | Open a public, read-only dashboard with rolling sample data | `false` |
 | `TRUSTED_PROXY_HOPS` | Number of trusted proxy hops for client IP lookup | `1` |
 | `COLLECT_RATE_LIMIT_PER_MINUTE` | Event collection rate per IP per app instance | `120` |
 

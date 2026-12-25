@@ -1,3 +1,4 @@
+import { isDemoMode } from "@/lib/demo";
 import { notFound } from "next/navigation";
 import { requireWebsitePageAccess } from "@/lib/websites";
 import { FunnelsPage } from "@/components/analytics/funnels-page";
@@ -27,6 +28,7 @@ export default async function FunnelsRoute({ params, searchParams }: Props) {
 
   return (
     <FunnelsPage
+      isReadOnly={isDemoMode()}
       websiteId={publicId}
       websiteName={website.name as string}
       dateRange={{

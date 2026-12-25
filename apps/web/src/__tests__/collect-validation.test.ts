@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("payload", () => ({ getPayload: vi.fn() }));
 vi.mock("@payload-config", () => ({ default: {} }));
@@ -21,7 +21,17 @@ function request(data?: unknown) {
 }
 
 describe("collect validation after the Zod upgrade", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv("DEMO_MODE", "false");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("rejects all tracking in demo mode before processing the event", async () => {
+    vi.stubEnv("DEMO_MODE", "true");
+    expect((await POST(request())).status).toBe(403);
+    expect(processEvent).not.toHaveBeenCalled();
+  });
 
   it.each([undefined, {}, { plan: "pro", seats: 3, active: true }])(
     "accepts optional custom data containing scalar values: %j",

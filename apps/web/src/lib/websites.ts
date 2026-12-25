@@ -1,11 +1,10 @@
 import { getPayload } from "payload";
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import config from "@payload-config";
-import type { Website } from "@/payload-types";
+import type { User, Website } from "@/payload-types";
 import { canAccessWebsite } from "@/lib/website-access";
-
-export { canAccessWebsite } from "@/lib/website-access";
+import { getDashboardUser, getDashboardWebsites } from "./dashboard";
+import { isDemoMode } from "./demo";
 
 /**
  * Resolve a route/API identifier to its website record.
@@ -17,7 +16,7 @@ export { canAccessWebsite } from "@/lib/website-access";
  * Analytics data is keyed by the numeric row id, so callers that need to query
  * analytics should use `String(website.id)` from the returned record.
  */
-export async function resolveWebsite(param: string): Promise<Website | null> {
+async function resolveWebsite(param: string): Promise<Website | null> {
   const payload = await getPayload({ config });
 
   // Resolve by public id first so a public id always wins; only fall back to
@@ -46,14 +45,18 @@ export async function resolveWebsite(param: string): Promise<Website | null> {
   return null;
 }
 
-/**
- * Single source of truth for "may this user access this website?" lives in
- * `@/lib/website-access` (re-exported above) so it can be unit-tested without
- * Payload/Next imports.
- */
+export async function getAccessibleWebsite(user: User, param: string) {
+  if (isDemoMode()) {
+    const [site] = await getDashboardWebsites(user);
+    return site?.publicId === param ? site : null;
+  }
+
+  const site = await resolveWebsite(param);
+  if (!site || !(await canAccessWebsite(user, site))) return null;
+  return site;
+}
 
 export type WebsitePageAccess = {
-  user: { id: string; roles: string[] };
   website: Website;
   /** Canonical numeric id that analytics data is keyed by. */
   numericId: string;
@@ -78,23 +81,17 @@ export async function requireWebsitePageAccess(
   param: string,
   canonicalSuffix = "",
 ): Promise<WebsitePageAccess | null> {
-  const payload = await getPayload({ config });
-  const hdrs = await headers();
-  const { user } = await payload.auth({ headers: hdrs });
+  const user = await getDashboardUser();
   if (!user) return null;
 
-  const website = await resolveWebsite(param);
+  const website = await getAccessibleWebsite(user, param);
   if (!website) return null;
-
-  const roles = (user as unknown as { roles?: string[] }).roles ?? [];
-  if (!(await canAccessWebsite({ id: user.id, roles }, website))) return null;
 
   const publicId = String(website.publicId ?? website.id);
   // Send legacy numeric URLs to the canonical public-id URL.
   if (param !== publicId) redirect(`/${publicId}${canonicalSuffix}`);
 
   return {
-    user: { id: String(user.id), roles },
     website,
     numericId: String(website.id),
     publicId,
