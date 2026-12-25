@@ -32,9 +32,17 @@ Filter the dashboard by a page to see its pageviews. Bounce rate, average durati
 
 ### Privacy and cookieless tracking
 
-The tracker is under 1.5 KB gzipped, sets no cookies, and respects Do Not Track by default. Your server hashes the site ID, IP address, and browser user agent with a daily salt. Because the visitor ID changes each day, anonymous visits on different days count separately.
+The tracker sets no cookies and respects Do Not Track by default. Your server hashes the site ID, IP address, and browser user agent with a daily salt. Because the visitor ID changes each day, anonymous visits on different days count separately.
 
-TideMeter stores page paths, query strings, and any custom event data you send. Keep personal details and secrets out of these fields.
+The static tracker and the collector strip common sensitive query parameters, including nested names like `contact[email]` and `contact.email`. They remove referrer queries and mask paths such as `/users/123` to `/users/:id`. Other query parameters stay visible unless you exclude them. Custom event properties require an explicit allowlist. Keep personal information out of titles, event names, allowed values and account IDs.
+
+Under **Website Settings → General → Collection privacy**, personal site owners, team owners and global admins can add query names and path templates to the built-in and server exclusions. Each website can replace the server's event property list or clear it to drop every property. Team admins can edit general settings, public sharing and funnels. Team viewers have read-only access.
+
+The collector applies built-in masks before custom masks on both tracker and direct API events. If filtering pushes a URL over 2,048 characters, the tracker drops the query and keeps the masked path when it fits. The browser sends the remaining URL and custom properties to the server without a separate settings request. Keep secrets out of the data you send.
+
+To exclude your own visits from one website, open **Website Settings → General → Excluded IP addresses**, click **Add my IP**, then **Save Changes**. You can also enter IPv4 and IPv6 addresses or CIDR ranges, one per line. Everyone using a shared address is excluded. Update the list if your address changes. Use `EXCLUDED_IPS` to apply exclusions across all websites.
+
+Exclusions affect future visits. To remove older data for one site, open **Website Settings → Danger Zone → Delete history** and confirm the exclusive UTC cutoff. This removes events, sessions and visitor identity links. Deleting a website leaves its analytics in the database, so use **Delete history** first if you want to remove older records. If you run multiple app replicas, let all replicas finish pending writes and retries before deleting history. Backups and proxy logs have their own retention policies.
 
 To measure retention, call `window.tidemeter?.identify(accountId)` on each signed-in visit after the tracker loads. Use a stable internal ID. TideMeter groups accounts by their first matching pageview in the selected range. Anonymous visits and daily visitor IDs linked to multiple accounts on the same site are excluded.
 
@@ -88,13 +96,13 @@ The tracking code includes your site's public Website ID and your server address
 ></script>
 ```
 
-Visit a page on the registered domain or one of its subdomains. Wait a few seconds and refresh the dashboard.
+Visit a page on the registered domain or one of its subdomains. Domain matching is case-insensitive. Wait a few seconds and refresh the dashboard. Private and loopback addresses are excluded by default. For local testing, set `EXCLUDE_PRIVATE_IPS=false` and restart the app.
 
 **No pageviews yet?** Check the **Network** tab in your browser's developer tools. A successful `POST /api/collect` returns `202`. A `403` can mean the domain or Website ID doesn't match.
 
 ### Custom events
 
-The tracker records pageviews automatically, including route changes in single-page apps that use the History API. To measure completed signups, call `track` after your app confirms the new account.
+The tracker records pageviews automatically, including route changes in single-page apps that use the History API. To measure completed signups, call `track` after your app confirms the new account. Add `plan` to **Allowed event properties** for this website to include the plan in this example.
 
 ```javascript
 window.tidemeter?.track("signup", { plan: "pro" });
@@ -111,7 +119,7 @@ In **Funnels**, add the page paths `/pricing` and `/signup`, then the event `sig
 | `data-host-url` | Base URL for the collection endpoint | Script origin |
 | `data-auto-track` | Track pageviews and History API navigation | `true` |
 | `data-respect-dnt` | Skip tracking when the browser signals Do Not Track | `true` |
-| `data-domains` | Comma-separated list of exact hostnames where the script runs | All hostnames |
+| `data-domains` | Comma-separated list of exact hostnames, matched case-insensitively | All hostnames |
 
 With `data-auto-track="false"`, call `window.tidemeter?.track()` to record a pageview manually. See the [tracking script guide](https://tidemeter.com/docs/tracker) for more examples.
 
@@ -169,13 +177,21 @@ See [`apps/web/.env.example`](apps/web/.env.example) for examples. Local develop
 | --- | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection for users, teams, and websites | Required |
 | `PAYLOAD_SECRET` | Authentication secret, at least 32 random characters | Required in production |
-| `SESSION_SALT_SECRET` | Independent secret used to derive the daily visitor salt | Required in production |
+| `SESSION_SALT_SECRET` | Independent secret used to derive the daily visitor salt. In production, `/api/health` returns `503` if this is missing or blank. | Required in production |
 | `NEXT_PUBLIC_APP_URL` | Public address of your TideMeter instance | `http://localhost:3700` in Compose |
 | `ANALYTICS_DB_TYPE` | Event storage engine, `postgresql` or `clickhouse` | `postgresql` |
 | `ANALYTICS_DATABASE_URL` | Optional separate PostgreSQL database for events | `DATABASE_URL` |
 | `DEMO_MODE` | Open a public, read-only dashboard with rolling sample data | `false` |
 | `TRUSTED_PROXY_HOPS` | Number of trusted proxy hops for client IP lookup | `1` |
+| `EXCLUDED_QUERY_PARAMS` | Extra comma-separated query names, case-insensitive. Use `*` to remove every parameter, including UTM tags | Common credentials, session keys and email |
+| `URL_MASKS` | Extra comma-separated path templates such as `/orders/:id,/teams/:team/projects/:id`. Each placeholder masks one segment, including on deeper paths. Invalid templates fail the startup health check | `/users/:id,/accounts/:id` |
+| `ALLOWED_EVENT_PROPERTIES` | Default case-sensitive property keys for sites without their own allowlist | None |
+| `EXCLUDE_PRIVATE_IPS` | Ignore private, loopback, link-local and carrier-grade NAT addresses | `true` |
+| `EXCLUDED_IPS` | Additional IPv4 and IPv6 addresses or CIDRs, comma-separated. Invalid entries make `/api/health` return `503` at startup. | None |
+| `ANALYTICS_RETENTION_DAYS` | Permanently remove analytics older than this many full UTC days across all sites on startup and every 24 hours | Disabled |
 | `COLLECT_RATE_LIMIT_PER_MINUTE` | Event collection rate per IP per app instance | `120` |
+
+Restart the app after editing environment variables. Changes in Website Settings need no restart. If no client IP reaches TideMeter, the loopback fallback is excluded. Make sure your trusted proxy replaces incoming forwarding headers.
 
 <details>
 <summary>ClickHouse connection settings</summary>

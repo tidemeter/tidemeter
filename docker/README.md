@@ -106,6 +106,8 @@ docker run -d --name tidemeter \
 
 The tracker respects Do Not Track by default. It records pageviews automatically, including navigation in single-page apps. See the [tracking guide](https://tidemeter.com/docs/tracker) to add custom events and measure conversions.
 
+Private and loopback addresses are excluded by default. Set `EXCLUDE_PRIVATE_IPS=false` for local tests. Use **Website Settings → General → Collection privacy** to configure [privacy rules](https://tidemeter.com/docs/configuration#collection-privacy) per site.
+
 ## Production and upgrades
 
 Both examples bind the app to localhost. For a live site, create the first admin before opening public access, configure an HTTPS reverse proxy, and set `NEXT_PUBLIC_APP_URL` to the public address. Keep PostgreSQL private and back up the database and secrets.
