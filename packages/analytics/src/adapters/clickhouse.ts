@@ -59,9 +59,13 @@ const identifiedVisitors = `
   HAVING min(user_id) = max(user_id) AND trimBoth(min(user_id)) != ''
 `;
 
-// Read each session once across all flushes. Include the complete 30-minute
-// blocks at both edges before filtering by the actual session start.
-function sessionQuery({ byVisitor = false, allTime = false } = {}) {
+// Read complete 30-minute blocks at both edges. Count matching pageviews
+// separately so a filter never shortens a visit or changes its bounce status.
+function sessionQuery({
+  byVisitor = false,
+  allTime = false,
+  pageviewFilter = "",
+} = {}) {
   const range = allTime
     ? ""
     : `
@@ -82,6 +86,7 @@ function sessionQuery({ byVisitor = false, allTime = false } = {}) {
       toUInt32(intDiv(max(event_ms) - min(event_ms), 1000)) AS duration,
       toUInt32(countIf(e.event_name = 'pageview')) AS pageviews,
       toUInt32(countIf(e.event_name != 'pageview')) AS events,
+      ${pageviewFilter ? `countIf(${pageviewFilter}) AS matching_views,` : ""}
       count() = 1 AS is_bounce,
       argMin(e.url_path, event_order) AS entry_page,
       argMax(e.url_path, event_order) AS exit_page,
@@ -159,16 +164,6 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     const sessionColumns: Record<string, string> = {
       entry_page: "entry_page",
       exit_page: "exit_page",
-      referrer_domain: "referrer_domain",
-      country: "country",
-      region: "region",
-      city: "city",
-      browser: "browser",
-      os: "os",
-      device_type: "device_type",
-      utm_source: "utm_source",
-      utm_medium: "utm_medium",
-      utm_campaign: "utm_campaign",
     };
 
     const columns = table === "sessions" ? sessionColumns : eventColumns;
@@ -176,9 +171,12 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     const params: Record<string, unknown> = {};
 
     filters
-      .filter((f) => columns[f.property])
+      .filter((f) => Object.hasOwn(columns, f.property))
       .forEach((f, idx) => {
-        const col = columns[f.property];
+        const col =
+          table === "page_events"
+            ? `e.${columns[f.property]}`
+            : columns[f.property];
         const name = `${table}_flt_${idx}`;
         switch (f.operator) {
           case "eq":
@@ -282,70 +280,64 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     });
   }
 
-  async getStats(query: StatsQuery): Promise<StatsResult> {
-    const { websiteId, dateRange, filters } = query;
-    const eventFilter = this.buildFilterClause(filters, "page_events");
-    const sessionFilter = this.buildFilterClause(filters, "sessions");
+  private reportScope({ websiteId, dateRange, filters }: StatsQuery) {
+    const events = this.buildFilterClause(filters);
+    const sessions = this.buildFilterClause(filters, "sessions");
+    const pageviewFilter = `e.event_name = 'pageview'
+      AND e.timestamp >= {from:DateTime}
+      AND e.timestamp <= {to:DateTime}
+      ${events.clause}`;
 
+    // Only entry and exit filters need the full session on pageview reports.
+    const sessionFilter = sessions.clause
+      ? `AND e.session_id IN (SELECT id FROM (${sessionQuery()}) WHERE 1 ${sessions.clause})`
+      : "";
+    return {
+      pageviews: `SELECT * FROM page_events AS e
+        WHERE e.website_id = {websiteId:UUID} AND ${pageviewFilter} ${sessionFilter}`,
+      visits: `${sessionQuery({ pageviewFilter })}
+        HAVING matching_views > 0 ${sessions.clause}`,
+      params: {
+        ...rangeParams(websiteId, dateRange),
+        ...events.params,
+        ...sessions.params,
+      },
+    };
+  }
+
+  async getStats(query: StatsQuery): Promise<StatsResult> {
+    const scope = this.reportScope(query);
     const result = await this.client.query({
       query: `
         SELECT
-          uniq(visitor_id) as visitors,
-          count() as pageviews,
-          uniq(session_id) as sessions
-        FROM page_events
-        WHERE website_id = {websiteId:UUID}
-          AND event_name = 'pageview'
-          AND timestamp >= {from:DateTime}
-          AND timestamp <= {to:DateTime}
-          ${eventFilter.clause}
+          uniq(visitor_id) AS visitors,
+          sum(matching_views) AS matched_pageviews,
+          count() AS sessions,
+          avgOrDefault(duration) AS avg_duration,
+          avgOrDefault(is_bounce) AS bounce_rate,
+          avgOrDefault(pageviews) AS views_per_visit
+        FROM (${scope.visits})
       `,
-      query_params: {
-        ...rangeParams(websiteId, dateRange),
-        ...eventFilter.params,
-      },
+      query_params: scope.params,
       format: "JSONEachRow",
     });
 
-    const rows = await result.json<{
+    const [row] = await result.json<{
       visitors: string;
-      pageviews: string;
+      matched_pageviews: string;
       sessions: string;
+      avg_duration: number;
+      bounce_rate: number;
+      views_per_visit: number;
     }>();
-    const row = rows[0];
-
-    const sessionResult = await this.client.query({
-      query: `
-        SELECT
-          avgOrDefault(duration) as avg_duration,
-          avgOrDefault(is_bounce) as bounce_rate,
-          avgOrDefault(pageviews) as views_per_visit
-        FROM (${sessionQuery()})
-        WHERE started_at >= {from:DateTime}
-          AND started_at <= {to:DateTime}
-          ${sessionFilter.clause}
-      `,
-      query_params: {
-        ...rangeParams(websiteId, dateRange),
-        ...sessionFilter.params,
-      },
-      format: "JSONEachRow",
-    });
-
-    const sRows = await sessionResult.json<{
-      avg_duration: string;
-      bounce_rate: string;
-      views_per_visit: string;
-    }>();
-    const sRow = sRows[0];
 
     return {
-      visitors: Number(row?.visitors ?? 0),
-      pageviews: Number(row?.pageviews ?? 0),
-      sessions: Number(row?.sessions ?? 0),
-      bounceRate: Number(sRow?.bounce_rate ?? 0),
-      avgDuration: Number(sRow?.avg_duration ?? 0),
-      viewsPerVisit: Number(sRow?.views_per_visit ?? 0),
+      visitors: Number(row.visitors),
+      pageviews: Number(row.matched_pageviews),
+      sessions: Number(row.sessions),
+      bounceRate: row.bounce_rate,
+      avgDuration: row.avg_duration,
+      viewsPerVisit: row.views_per_visit,
     };
   }
 
@@ -353,8 +345,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     query: StatsQuery,
     interval: TimeInterval,
   ): Promise<TimeSeriesResult> {
-    const { websiteId, dateRange, filters } = query;
-    const filter = this.buildFilterClause(filters, "page_events");
+    const scope = this.reportScope(query);
 
     const truncFn =
       interval === "hour"
@@ -372,19 +363,11 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
           uniq(visitor_id) as visitors,
           count() as pageviews,
           uniq(session_id) as sessions
-        FROM page_events
-        WHERE website_id = {websiteId:UUID}
-          AND event_name = 'pageview'
-          AND timestamp >= {from:DateTime}
-          AND timestamp <= {to:DateTime}
-          ${filter.clause}
+        FROM (${scope.pageviews})
         GROUP BY date
         ORDER BY date
       `,
-      query_params: {
-        ...rangeParams(websiteId, dateRange),
-        ...filter.params,
-      },
+      query_params: scope.params,
       format: "JSONEachRow",
     });
 
@@ -411,37 +394,21 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     property: BreakdownProperty,
     limit = 10,
   ): Promise<BreakdownResult> {
-    const { websiteId, dateRange, filters } = query;
-
-    // Entry and exit pages use the first and last event of each session.
-    if (property === "entry_page" || property === "exit_page") {
-      return this.getSessionBreakdown(query, property, limit);
-    }
-
-    const filter = this.buildFilterClause(filters, "page_events");
-
+    const scope = this.reportScope(query);
+    const bySession = property === "entry_page" || property === "exit_page";
     const result = await this.client.query({
       query: `
         SELECT
           ${property} as value,
           uniq(visitor_id) as visitors,
           count() as pageviews
-        FROM page_events
-        WHERE website_id = {websiteId:UUID}
-          AND event_name = 'pageview'
-          AND timestamp >= {from:DateTime}
-          AND timestamp <= {to:DateTime}
-          AND ${property} != ''
-          ${filter.clause}
+        FROM (${bySession ? scope.visits : scope.pageviews})
+        WHERE ${property} != ''
         GROUP BY value
         ORDER BY visitors DESC
         LIMIT {limit:UInt32}
       `,
-      query_params: {
-        ...rangeParams(websiteId, dateRange),
-        limit,
-        ...filter.params,
-      },
+      query_params: { ...scope.params, limit },
       format: "JSONEachRow",
     });
 
@@ -463,62 +430,6 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
           value: row.value,
           visitors: Number(row.visitors),
           pageviews: Number(row.pageviews),
-          percentage:
-            totalVisitors > 0 ? Number(row.visitors) / totalVisitors : 0,
-        }),
-      ),
-    };
-  }
-
-  private async getSessionBreakdown(
-    query: StatsQuery,
-    property: "entry_page" | "exit_page",
-    limit: number,
-  ): Promise<BreakdownResult> {
-    const { websiteId, dateRange, filters } = query;
-    const filter = this.buildFilterClause(filters, "sessions");
-
-    const result = await this.client.query({
-      query: `
-        SELECT
-          ${property} as value,
-          uniq(visitor_id) as visitors,
-          count() as session_count
-        FROM (${sessionQuery()})
-        WHERE started_at >= {from:DateTime}
-          AND started_at <= {to:DateTime}
-          AND ${property} != ''
-          ${filter.clause}
-        GROUP BY value
-        ORDER BY visitors DESC
-        LIMIT {limit:UInt32}
-      `,
-      query_params: {
-        ...rangeParams(websiteId, dateRange),
-        limit,
-        ...filter.params,
-      },
-      format: "JSONEachRow",
-    });
-
-    const rows = await result.json<{
-      value: string;
-      visitors: string;
-      session_count: string;
-    }>();
-    const totalVisitors = rows.reduce(
-      (sum, row) => sum + Number(row.visitors),
-      0,
-    );
-
-    return {
-      property,
-      total: totalVisitors,
-      data: rows.map(
-        (row): BreakdownItem => ({
-          value: row.value,
-          visitors: Number(row.visitors),
-          pageviews: Number(row.session_count),
           percentage:
             totalVisitors > 0 ? Number(row.visitors) / totalVisitors : 0,
         }),
@@ -1027,7 +938,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
           SELECT
             visitor_id,
             windowFunnel(${windowSeconds})(timestamp, ${conditionsStr}) as level
-          FROM page_events
+          FROM page_events AS e
           WHERE website_id = {websiteId:UUID}
             AND timestamp >= {from:DateTime}
             AND timestamp <= {to:DateTime}
@@ -1059,17 +970,8 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
   // ── Retention / Cohort Analysis ───────────────────────────────────
 
   async getRetention(query: RetentionQuery): Promise<RetentionResult> {
-    const { websiteId, dateRange, granularity, filters } = query;
-    const events = this.buildFilterClause(filters);
-    const sessions = this.buildFilterClause(
-      filters?.filter(
-        (f) => f.property === "entry_page" || f.property === "exit_page",
-      ),
-      "sessions",
-    );
-    const sessionFilter = sessions.clause
-      ? `AND session_id IN (SELECT id FROM (${sessionQuery()}) WHERE 1 ${sessions.clause})`
-      : "";
+    const { granularity } = query;
+    const scope = this.reportScope(query);
     const truncate =
       granularity === "day"
         ? "toDate"
@@ -1081,14 +983,8 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
       query: `
         WITH activity AS (
           SELECT DISTINCT account_id, ${truncate}(timestamp, 'UTC') AS activity_period
-          FROM page_events
+          FROM (${scope.pageviews}) AS views
           INNER JOIN (${identifiedVisitors}) AS identified USING (visitor_id)
-          WHERE website_id = {websiteId:UUID}
-            AND event_name = 'pageview'
-            AND timestamp >= {from:DateTime}
-            AND timestamp <= {to:DateTime}
-            ${events.clause}
-            ${sessionFilter}
         ), cohorts AS (
           SELECT activity_period,
             min(activity_period) OVER (PARTITION BY account_id) AS cohort_start
@@ -1099,11 +995,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
         GROUP BY cohort_start, activity_period
         ORDER BY cohort_start, activity_period
       `,
-      query_params: {
-        ...rangeParams(websiteId, dateRange),
-        ...events.params,
-        ...sessions.params,
-      },
+      query_params: scope.params,
       format: "JSONEachRow",
     });
     return buildRetention(query, await result.json<RetentionRow>());

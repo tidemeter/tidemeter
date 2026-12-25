@@ -127,6 +127,50 @@ const sessionUpdates = {
   screenSize: fromFirstEvent(sessions.screenSize),
 };
 
+const eventColumns = {
+  url_path: pageEvents.urlPath,
+  referrer_domain: pageEvents.referrerDomain,
+  country: pageEvents.country,
+  region: pageEvents.region,
+  city: pageEvents.city,
+  browser: pageEvents.browser,
+  browser_version: pageEvents.browserVersion,
+  os: pageEvents.os,
+  os_version: pageEvents.osVersion,
+  device_type: pageEvents.deviceType,
+  screen_size: pageEvents.screenSize,
+  utm_source: pageEvents.utmSource,
+  utm_medium: pageEvents.utmMedium,
+  utm_campaign: pageEvents.utmCampaign,
+  utm_content: pageEvents.utmContent,
+  utm_term: pageEvents.utmTerm,
+  page_title: pageEvents.pageTitle,
+  hostname: pageEvents.hostname,
+};
+const sessionColumns = {
+  entry_page: sessions.entryPage,
+  exit_page: sessions.exitPage,
+};
+
+function filtersFor(
+  columns: Record<string, PgColumn>,
+  filters: StatsFilter[] = [],
+) {
+  return filters
+    .filter((f) => Object.hasOwn(columns, f.property))
+    .map(({ property, operator, value }) => {
+      const column = columns[property];
+      switch (operator) {
+        case "neq":
+          return ne(column, value);
+        case "contains":
+          return like(column, `%${escapeLike(value)}%`);
+        default:
+          return eq(column, value);
+      }
+    });
+}
+
 export class PostgresAnalyticsRepository implements AnalyticsRepository {
   private client: ReturnType<typeof postgres>;
   private db: ReturnType<typeof drizzle>;
@@ -145,80 +189,38 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     await this.client.end();
   }
 
-  private buildEventFilters(filters?: StatsFilter[]) {
-    if (!filters || filters.length === 0) return [];
-
-    const columnMap: Record<string, any> = {
-      url_path: pageEvents.urlPath,
-      referrer_domain: pageEvents.referrerDomain,
-      country: pageEvents.country,
-      region: pageEvents.region,
-      city: pageEvents.city,
-      browser: pageEvents.browser,
-      browser_version: pageEvents.browserVersion,
-      os: pageEvents.os,
-      os_version: pageEvents.osVersion,
-      device_type: pageEvents.deviceType,
-      screen_size: pageEvents.screenSize,
-      utm_source: pageEvents.utmSource,
-      utm_medium: pageEvents.utmMedium,
-      utm_campaign: pageEvents.utmCampaign,
-      utm_content: pageEvents.utmContent,
-      utm_term: pageEvents.utmTerm,
-      page_title: pageEvents.pageTitle,
-      hostname: pageEvents.hostname,
-    };
-
-    return filters
-      .filter((f) => columnMap[f.property])
-      .map((f) => {
-        const col = columnMap[f.property];
-        switch (f.operator) {
-          case "eq":
-            return eq(col, f.value);
-          case "neq":
-            return ne(col, f.value);
-          case "contains":
-            return like(col, `%${escapeLike(f.value)}%`);
-          default:
-            return eq(col, f.value);
-        }
-      });
+  private pageviewWhere({ websiteId, dateRange, filters }: StatsQuery) {
+    const sessionFilters = filtersFor(sessionColumns, filters);
+    return and(
+      eq(pageEvents.websiteId, websiteId),
+      eq(pageEvents.eventName, "pageview"),
+      gte(pageEvents.timestamp, dateRange.from),
+      lte(pageEvents.timestamp, dateRange.to),
+      ...filtersFor(eventColumns, filters),
+      sessionFilters.length
+        ? inArray(
+            pageEvents.sessionId,
+            this.db
+              .select({ id: sessions.id })
+              .from(sessions)
+              .where(and(eq(sessions.websiteId, websiteId), ...sessionFilters)),
+          )
+        : undefined,
+    );
   }
 
-  private buildSessionFilters(filters?: StatsFilter[]) {
-    if (!filters || filters.length === 0) return [];
-
-    const columnMap: Record<string, any> = {
-      entry_page: sessions.entryPage,
-      exit_page: sessions.exitPage,
-      referrer_domain: sessions.referrerDomain,
-      country: sessions.country,
-      region: sessions.region,
-      city: sessions.city,
-      browser: sessions.browser,
-      os: sessions.os,
-      device_type: sessions.deviceType,
-      utm_source: sessions.utmSource,
-      utm_medium: sessions.utmMedium,
-      utm_campaign: sessions.utmCampaign,
-    };
-
-    return filters
-      .filter((f) => columnMap[f.property])
-      .map((f) => {
-        const col = columnMap[f.property];
-        switch (f.operator) {
-          case "eq":
-            return eq(col, f.value);
-          case "neq":
-            return ne(col, f.value);
-          case "contains":
-            return like(col, `%${escapeLike(f.value)}%`);
-          default:
-            return eq(col, f.value);
-        }
-      });
+  // Group before joining so several matching pageviews never weight a visit twice.
+  private matchingVisits(query: StatsQuery) {
+    return this.db
+      .select({
+        sessionId: pageEvents.sessionId,
+        visitorId: pageEvents.visitorId,
+        views: count().as("matching_views"),
+      })
+      .from(pageEvents)
+      .where(this.pageviewWhere(query))
+      .groupBy(pageEvents.sessionId, pageEvents.visitorId)
+      .as("matches");
   }
 
   async insertEvent(event: PageEvent): Promise<void> {
@@ -272,64 +274,33 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
   }
 
   async getStats(query: StatsQuery): Promise<StatsResult> {
-    const { websiteId, dateRange, filters } = query;
-    const eventFilters = this.buildEventFilters(filters);
-    const sessionFilterConditions = this.buildSessionFilters(filters);
-
-    const result = await this.db
+    const matches = this.matchingVisits(query);
+    const [row] = await this.db
       .select({
-        visitors: countDistinct(pageEvents.visitorId),
-        pageviews: count(),
-        sessions: countDistinct(pageEvents.sessionId),
+        visitors: countDistinct(matches.visitorId),
+        pageviews: sql`sum(${matches.views})`,
+        sessions: count(),
+        bounceRate: sql`avg(${sessions.isBounce}::int)`,
+        avgDuration: sql`avg(${sessions.duration})`,
+        viewsPerVisit: sql`avg(${sessions.pageviews})`,
       })
-      .from(pageEvents)
-      .where(
+      .from(matches)
+      // Preserve historical pageview counts even before a session backfill.
+      .leftJoin(
+        sessions,
         and(
-          eq(pageEvents.websiteId, websiteId),
-          eq(pageEvents.eventName, "pageview"),
-          gte(pageEvents.timestamp, dateRange.from),
-          lte(pageEvents.timestamp, dateRange.to),
-          ...eventFilters,
+          eq(sessions.websiteId, query.websiteId),
+          eq(sessions.id, matches.sessionId),
         ),
       );
-
-    const sessionStats = await this.db
-      .select({
-        totalDuration: sql<number>`COALESCE(AVG(${sessions.duration}), 0)`.as(
-          "avg_duration",
-        ),
-        bounceCount:
-          sql<number>`COUNT(CASE WHEN ${sessions.isBounce} THEN 1 END)`.as(
-            "bounce_count",
-          ),
-        totalSessions: count(),
-        totalPageviews: sql<number>`COALESCE(SUM(${sessions.pageviews}), 0)`.as(
-          "total_pageviews",
-        ),
-      })
-      .from(sessions)
-      .where(
-        and(
-          eq(sessions.websiteId, websiteId),
-          gte(sessions.startedAt, dateRange.from),
-          lte(sessions.startedAt, dateRange.to),
-          ...sessionFilterConditions,
-        ),
-      );
-
-    const row = result[0];
-    const sRow = sessionStats[0];
-    const totalSessions = Number(sRow?.totalSessions ?? 0);
 
     return {
-      visitors: Number(row?.visitors ?? 0),
-      pageviews: Number(row?.pageviews ?? 0),
-      sessions: Number(row?.sessions ?? 0),
-      bounceRate:
-        totalSessions > 0 ? Number(sRow!.bounceCount) / totalSessions : 0,
-      avgDuration: Number(sRow?.totalDuration ?? 0),
-      viewsPerVisit:
-        totalSessions > 0 ? Number(sRow!.totalPageviews) / totalSessions : 0,
+      visitors: row.visitors,
+      pageviews: Number(row.pageviews ?? 0),
+      sessions: row.sessions,
+      bounceRate: Number(row.bounceRate ?? 0),
+      avgDuration: Number(row.avgDuration ?? 0),
+      viewsPerVisit: Number(row.viewsPerVisit ?? 0),
     };
   }
 
@@ -337,9 +308,6 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     query: StatsQuery,
     interval: TimeInterval,
   ): Promise<TimeSeriesResult> {
-    const { websiteId, dateRange, filters } = query;
-    const eventFilters = this.buildEventFilters(filters);
-
     const truncFn =
       interval === "hour"
         ? sql`date_trunc('hour', ${pageEvents.timestamp})`
@@ -357,15 +325,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         sessions: countDistinct(pageEvents.sessionId),
       })
       .from(pageEvents)
-      .where(
-        and(
-          eq(pageEvents.websiteId, websiteId),
-          eq(pageEvents.eventName, "pageview"),
-          gte(pageEvents.timestamp, dateRange.from),
-          lte(pageEvents.timestamp, dateRange.to),
-          ...eventFilters,
-        ),
-      )
+      .where(this.pageviewWhere(query))
       .groupBy(sql`date`)
       .orderBy(sql`date`);
 
@@ -385,38 +345,11 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     property: BreakdownProperty,
     limit = 10,
   ): Promise<BreakdownResult> {
-    const { websiteId, dateRange, filters } = query;
-
-    // entry_page and exit_page come from sessions table
     if (property === "entry_page" || property === "exit_page") {
       return this.getSessionBreakdown(query, property, limit);
     }
 
-    const eventFilters = this.buildEventFilters(filters);
-
-    const columnMap: Record<string, any> = {
-      url_path: pageEvents.urlPath,
-      referrer_domain: pageEvents.referrerDomain,
-      country: pageEvents.country,
-      region: pageEvents.region,
-      city: pageEvents.city,
-      browser: pageEvents.browser,
-      browser_version: pageEvents.browserVersion,
-      os: pageEvents.os,
-      os_version: pageEvents.osVersion,
-      device_type: pageEvents.deviceType,
-      screen_size: pageEvents.screenSize,
-      utm_source: pageEvents.utmSource,
-      utm_medium: pageEvents.utmMedium,
-      utm_campaign: pageEvents.utmCampaign,
-      utm_content: pageEvents.utmContent,
-      utm_term: pageEvents.utmTerm,
-      page_title: pageEvents.pageTitle,
-      hostname: pageEvents.hostname,
-    };
-
-    const column = columnMap[property];
-
+    const column = eventColumns[property];
     const result = await this.db
       .select({
         value: column,
@@ -424,16 +357,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         pageviews: count(),
       })
       .from(pageEvents)
-      .where(
-        and(
-          eq(pageEvents.websiteId, websiteId),
-          eq(pageEvents.eventName, "pageview"),
-          gte(pageEvents.timestamp, dateRange.from),
-          lte(pageEvents.timestamp, dateRange.to),
-          ne(column, ""),
-          ...eventFilters,
-        ),
-      )
+      .where(and(this.pageviewWhere(query), ne(column, "")))
       .groupBy(column)
       .orderBy(desc(countDistinct(pageEvents.visitorId)))
       .limit(limit);
@@ -463,12 +387,8 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     property: "entry_page" | "exit_page",
     limit: number,
   ): Promise<BreakdownResult> {
-    const { websiteId, dateRange, filters } = query;
-    const sessionFilterConditions = this.buildSessionFilters(filters);
-
-    const column =
-      property === "entry_page" ? sessions.entryPage : sessions.exitPage;
-
+    const column = sessionColumns[property];
+    const matches = this.matchingVisits(query);
     const result = await this.db
       .select({
         value: column,
@@ -476,15 +396,8 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         sessionCount: count(),
       })
       .from(sessions)
-      .where(
-        and(
-          eq(sessions.websiteId, websiteId),
-          gte(sessions.startedAt, dateRange.from),
-          lte(sessions.startedAt, dateRange.to),
-          ne(column, ""),
-          ...sessionFilterConditions,
-        ),
-      )
+      .innerJoin(matches, eq(sessions.id, matches.sessionId))
+      .where(and(eq(sessions.websiteId, query.websiteId), ne(column, "")))
       .groupBy(column)
       .orderBy(desc(countDistinct(sessions.visitorId)))
       .limit(limit);
@@ -941,7 +854,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
           eq(pageEvents.websiteId, websiteId),
           gte(pageEvents.timestamp, dateRange.from),
           lte(pageEvents.timestamp, dateRange.to),
-          ...this.buildEventFilters(filters),
+          ...filtersFor(eventColumns, filters),
         ),
       )
       .orderBy(asc(pageEvents.timestamp));
@@ -962,28 +875,8 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
   // ── Retention / Cohort Analysis ───────────────────────────────────
 
   async getRetention(query: RetentionQuery): Promise<RetentionResult> {
-    const { websiteId, dateRange, granularity, filters } = query;
-    const sessionFilters = this.buildSessionFilters(
-      filters?.filter(
-        (f) => f.property === "entry_page" || f.property === "exit_page",
-      ),
-    );
-    const where = and(
-      eq(pageEvents.websiteId, websiteId),
-      eq(pageEvents.eventName, "pageview"),
-      gte(pageEvents.timestamp, dateRange.from),
-      lte(pageEvents.timestamp, dateRange.to),
-      ...this.buildEventFilters(filters),
-      sessionFilters.length
-        ? inArray(
-            pageEvents.sessionId,
-            this.db
-              .select({ id: sessions.id })
-              .from(sessions)
-              .where(and(eq(sessions.websiteId, websiteId), ...sessionFilters)),
-          )
-        : undefined,
-    );
+    const { websiteId, granularity } = query;
+    const where = this.pageviewWhere(query);
 
     // Deduplicate across devices and daily IDs before counting accounts.
     const rows = await this.db.execute<RetentionRow>(sql`

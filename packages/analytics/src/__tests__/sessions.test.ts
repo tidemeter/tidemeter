@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { summarizeSessions } from "../adapters/postgres";
 import { createAnalyticsRepository } from "../factory";
 import { buildFunnelResult } from "../funnel";
-import type { FunnelStepDefinition, PageEvent } from "../types";
+import type { FunnelStepDefinition, PageEvent, StatsFilter } from "../types";
 
 const start = Date.parse("2026-01-01T10:00:00Z");
 const dateRange = { from: new Date(start), to: new Date(start + 60_000) };
@@ -135,6 +135,106 @@ const databases = [
 ] as const;
 
 for (const { type, url } of databases) {
+  it.skipIf(!url)(
+    `${type} filters pageviews and their complete sessions consistently`,
+    async () => {
+      const repo = await createAnalyticsRepository(
+        type === "postgresql" ? { type, url } : { type, clickhouseUrl: url },
+      );
+      const websiteId = randomUUID();
+      const a = { websiteId, sessionId: randomUUID(), visitorId: "a" };
+      const b = { websiteId, sessionId: randomUUID(), visitorId: "b" };
+      const query = (...filters: StatsFilter[]) => ({
+        websiteId,
+        dateRange,
+        filters,
+      });
+      const filter = (
+        property: string,
+        operator: StatsFilter["operator"],
+        value: string,
+      ): StatsFilter => ({ property, operator, value });
+      const pricing = filter("url_path", "eq", "/pricing");
+      const home = filter("entry_page", "eq", "/home");
+
+      try {
+        await repo.insertEvents([
+          event(0, "/home", a),
+          event(60, "/pricing", {
+            ...a,
+            pageTitle: "Pricing",
+            utmSource: "email",
+          }),
+          event(30, "/about", b),
+        ]);
+        const visit = {
+          visitors: 1,
+          pageviews: 1,
+          sessions: 1,
+          bounceRate: 0,
+          avgDuration: 60,
+          viewsPerVisit: 2,
+        };
+        expect(await repo.getStats(query(pricing))).toEqual(visit);
+        expect(await repo.getStats(query(home))).toEqual({
+          ...visit,
+          pageviews: 2,
+        });
+        expect(await repo.getStats(query(home, pricing))).toEqual(visit);
+
+        const exit = filter("exit_page", "neq", "/about");
+        expect(await repo.getStats(query(exit))).toEqual({
+          ...visit,
+          pageviews: 2,
+        });
+        const title = filter("page_title", "contains", "ric");
+        expect(await repo.getStats(query(title))).toEqual(visit);
+
+        // A visit can start before the range and have a matching pageview inside it.
+        const campaign = query(filter("utm_source", "eq", "email"));
+        expect(
+          await repo.getStats({
+            ...campaign,
+            dateRange: { from: new Date(start + 10_000), to: dateRange.to },
+          }),
+        ).toEqual(visit);
+
+        expect(
+          (await repo.getTimeSeries(query(home), "hour")).data,
+        ).toMatchObject([{ visitors: 1, pageviews: 2, sessions: 1 }]);
+        const pages = await repo.getBreakdown(query(home), "url_path");
+        expect(pages.data.map((row) => row.value).sort()).toEqual([
+          "/home",
+          "/pricing",
+        ]);
+        const entries = await repo.getBreakdown(query(pricing), "entry_page");
+        expect(entries.data).toMatchObject([{ value: "/home", visitors: 1 }]);
+
+        const missing = query(filter("url_path", "eq", "/missing"));
+        expect(await repo.getStats(missing)).toEqual({
+          visitors: 0,
+          pageviews: 0,
+          sessions: 0,
+          bounceRate: 0,
+          avgDuration: 0,
+          viewsPerVisit: 0,
+        });
+        expect((await repo.getBreakdown(missing, "exit_page")).data).toEqual(
+          [],
+        );
+        expect((await repo.getTimeSeries(missing, "hour")).data).toEqual([]);
+
+        // A custom event with the same path cannot select an additional visit.
+        await repo.insertEvent(
+          event(40, "/pricing", { ...b, eventName: "click" }),
+        );
+        expect(await repo.getStats(query(pricing))).toEqual(visit);
+      } finally {
+        await repo.close();
+      }
+    },
+  );
+
   it.skipIf(!url)(
     `${type} measures funnel conversion from the first pageview step`,
     async () => {

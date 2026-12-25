@@ -28,6 +28,8 @@ The [demo](https://demo.tidemeter.com) opens **Demo Website** without signing in
 - Manage **multiple websites** with your team. Share a read-only dashboard with clients who don't have an account.
 - Build custom reports with the [**REST API**](https://tidemeter.com/docs/api).
 
+Filter the dashboard by a page to see its pageviews. Bounce rate, average duration and views per visit use the complete sessions that included a matching pageview.
+
 ### Privacy and cookieless tracking
 
 The tracker is under 1.5 KB gzipped, sets no cookies, and respects Do Not Track by default. Your server hashes the site ID, IP address, and browser user agent with a daily salt. Because the visitor ID changes each day, anonymous visits on different days count separately.
