@@ -47,6 +47,10 @@ function patch(settings: Record<string, unknown>) {
   );
 }
 
+function save(excludedIps: unknown) {
+  return patch({ excludedIps });
+}
+
 beforeEach(() => {
   vi.stubEnv("DEMO_MODE", "false");
   vi.stubEnv("TRUSTED_PROXY_HOPS", "2");
@@ -67,6 +71,8 @@ it("rejects invalid database text before writing website settings", async () => 
     { name: "site\0name" },
     { domain: "example\0.com" },
     { shareId: "share\0id" },
+    { excludedQueryParams: "invite\0code" },
+    { allowedEventProperties: "plan\uD800" },
   ]) {
     expect((await patch(fields)).status).toBe(400);
   }
@@ -99,6 +105,26 @@ it("keeps database parameters out of settings errors and logs", async () => {
   expect(log.mock.calls.flat().join(" ")).not.toContain(detail);
 });
 
+it("shows the owner's address, validates and clears the site list", async () => {
+  const response = await GET(new NextRequest(url, { headers }), ctx);
+  expect(await response.json()).toMatchObject({
+    currentIp: "203.0.113.42",
+    excludedIps: site.excludedIps,
+  });
+  const missing = await GET(new NextRequest(url), ctx);
+  expect((await missing.json()).currentIp).toBeNull();
+  for (const invalid of ["203.0.113.1/33", "invalid", "a".repeat(4097), null]) {
+    expect((await save(invalid)).status).toBe(400);
+  }
+  expect(mocks.update).not.toHaveBeenCalled();
+  expect(
+    (await save("203.0.113.42, 2001:db8:1::/48\n203.0.113.42")).status,
+  ).toBe(200);
+  expect(mocks.update.mock.calls[0][0].data.excludedIps).toBe(site.excludedIps);
+  await save("");
+  expect(mocks.update.mock.calls[1][0].data.excludedIps).toBeNull();
+});
+
 function teamMember(role: "owner" | "admin" | "viewer") {
   const teamSite = { ...site, team: 42, shareId: "shared-link" };
   mocks.findByID.mockResolvedValue(teamSite);
@@ -116,6 +142,7 @@ it("keeps team viewers read-only even when they created the site", async () => {
     { domain: "other.example" },
     { shareId: "new-link" },
     { shareId: null },
+    { urlMasks: "/orders/:id" },
   ]) {
     expect((await patch(change)).status).toBe(403);
   }
@@ -132,9 +159,10 @@ it("keeps team viewers read-only even when they created the site", async () => {
     shareId: null,
     canDeleteHistory: false,
   });
+  expect(data).not.toHaveProperty("excludedIps");
 });
 
-it("lets team admins edit general settings and sharing", async () => {
+it("lets team admins edit general settings and sharing but keeps privacy owner-only", async () => {
   teamMember("admin");
   const response = await GET(new NextRequest(url, { headers }), ctx);
   const data = await response.json();
@@ -142,6 +170,7 @@ it("lets team admins edit general settings and sharing", async () => {
     shareId: "shared-link",
     canDeleteHistory: false,
   });
+  expect(data).not.toHaveProperty("excludedIps");
   expect(
     (await patch({ name: "Updated", domain: "other.example", shareId: null }))
       .status,
@@ -152,6 +181,23 @@ it("lets team admins edit general settings and sharing", async () => {
       overrideAccess: false,
     }),
   );
+  expect((await save("")).status).toBe(403);
+  expect(
+    (await patch({ name: "Mixed", allowedEventProperties: "email" })).status,
+  ).toBe(403);
+  expect(mocks.update).toHaveBeenCalledOnce();
+});
+
+it("lets team owners save general and privacy settings together", async () => {
+  teamMember("owner");
+  const response = await GET(new NextRequest(url, { headers }), ctx);
+  expect(await response.json()).toMatchObject({
+    excludedIps: site.excludedIps,
+    canDeleteHistory: true,
+  });
+  expect(
+    (await patch({ name: "Updated", allowedEventProperties: "plan" })).status,
+  ).toBe(200);
   expect(mocks.update).toHaveBeenCalledOnce();
 });
 
@@ -222,6 +268,32 @@ it("applies exclusions only on the matching website, including cached visits", a
     expect.objectContaining({ websiteId: "2" }),
   );
   expect(mocks.link).toHaveBeenCalledOnce();
+});
+
+it("validates website rules and distinguishes dropping all properties from resetting to the server list", async () => {
+  for (const invalid of [
+    { urlMasks: "/orders/123" },
+    { excludedQueryParams: "token=value" },
+    { allowedEventProperties: "*" },
+    { allowedEventProperties: ["plan"] },
+  ]) {
+    expect((await patch(invalid)).status).toBe(400);
+  }
+  expect(mocks.update).not.toHaveBeenCalled();
+  await patch({
+    urlMasks: "/orders/:id",
+    excludedQueryParams: "*",
+    allowedEventProperties: "",
+  });
+  expect(mocks.update.mock.calls[0][0].data).toEqual({
+    urlMasks: "/orders/:id",
+    excludedQueryParams: "*",
+    allowedEventProperties: "",
+  });
+  await patch({ allowedEventProperties: null });
+  expect(mocks.update.mock.calls[1][0].data).toEqual({
+    allowedEventProperties: null,
+  });
 });
 
 it("filters incoming events using only the rules for the resolved website", async () => {

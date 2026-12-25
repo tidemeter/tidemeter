@@ -1,15 +1,57 @@
+import { isIP } from "node:net";
 import { NextRequest, NextResponse } from "next/server";
 import { Forbidden, getPayload } from "payload";
 import { z } from "zod";
 import config from "@payload-config";
 import { requireWebsiteAccess } from "@/lib/auth";
+import { blockList, getClientIp, normalizeIp } from "@/lib/ingestion/ip";
+import { list, validMask } from "@/lib/ingestion/privacy";
 import { databaseText } from "@/lib/validation";
+
+const entries = databaseText
+  .max(4096, "Each privacy list accepts up to 4096 characters.")
+  .transform(list);
+const validName = (name: string) => !/[?&=#/*]/.test(name);
+const lines = (values: string[]) => values.join("\n") || null;
+
+const privacyFields = {
+  excludedIps: entries
+    .refine((ips) => {
+      try {
+        blockList(ips);
+        return true;
+      } catch {
+        return false;
+      }
+    }, "Enter valid IPv4 or IPv6 addresses or CIDR ranges.")
+    .transform(lines),
+  excludedQueryParams: entries
+    .refine(
+      (names) => names.every((name) => name === "*" || validName(name)),
+      "Enter query parameter names or * to exclude all parameters.",
+    )
+    .transform(lines),
+  urlMasks: entries
+    .refine(
+      (masks) => masks.every(validMask),
+      "Use path templates with placeholders, such as /orders/:id.",
+    )
+    .transform(lines),
+  allowedEventProperties: entries
+    .refine(
+      (names) => names.every(validName),
+      "Enter exact property names without wildcards.",
+    )
+    .transform((names) => names.join("\n"))
+    .nullable(),
+};
 
 const settings = z
   .object({
     name: databaseText.trim().min(1, "Website name is required."),
     domain: databaseText.trim().toLowerCase().min(1, "Domain is required."),
     shareId: databaseText.nullable(),
+    ...privacyFields,
   })
   .partial();
 
@@ -20,7 +62,7 @@ type Ctx = { params: Promise<{ publicId: string }> };
  * id never reaches the browser. Authorization is enforced by
  * `requireWebsiteAccess`; the resolved numeric id is used internally only.
  */
-export async function GET(_req: NextRequest, { params }: Ctx) {
+export async function GET(req: NextRequest, { params }: Ctx) {
   const { publicId } = await params;
   const auth = await requireWebsiteAccess(publicId);
   if ("error" in auth) return auth.error;
@@ -30,13 +72,25 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
     id: auth.websiteId,
     overrideAccess: true,
     depth: 0,
+    showHiddenFields: auth.isOwner,
   });
+  const ip = normalizeIp(getClientIp(req.headers));
   return NextResponse.json(
     {
       name: w.name,
       domain: w.domain,
       shareId: auth.canEdit ? (w.shareId ?? null) : null,
       canDeleteHistory: auth.isOwner,
+      ...(auth.isOwner && {
+        excludedIps: w.excludedIps ?? "",
+        excludedQueryParams: w.excludedQueryParams ?? "",
+        urlMasks: w.urlMasks ?? "",
+        allowedEventProperties: w.allowedEventProperties ?? null,
+        defaultEventProperties: list(process.env.ALLOWED_EVENT_PROPERTIES).join(
+          ", ",
+        ),
+        currentIp: isIP(ip) ? ip : null,
+      }),
     },
     { headers: { "Cache-Control": "private, no-store" } },
   );
@@ -44,9 +98,16 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
 
 export async function PATCH(req: NextRequest, { params }: Ctx) {
   const { publicId } = await params;
-  const auth = await requireWebsiteAccess(publicId, "write");
-  if ("error" in auth) return auth.error;
   const body = await req.json().catch(() => null);
+  const editingPrivacy =
+    body !== null &&
+    typeof body === "object" &&
+    Object.keys(privacyFields).some((key) => key in body);
+  const auth = await requireWebsiteAccess(
+    publicId,
+    editingPrivacy ? "owner" : "write",
+  );
+  if ("error" in auth) return auth.error;
   const parsed = settings.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -61,7 +122,8 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
       id: auth.websiteId,
       data: parsed.data,
       user: auth.user,
-      overrideAccess: false,
+      // Only the owner-authorized path may write hidden privacy fields.
+      overrideAccess: editingPrivacy,
     });
     return NextResponse.json({
       name: w.name,

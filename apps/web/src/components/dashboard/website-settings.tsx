@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -11,6 +11,11 @@ import {
   Button,
   Spinner,
 } from "@tidemeter/ui";
+import {
+  WebsitePrivacyFields,
+  type PrivacySettings,
+} from "./website-privacy-fields";
+
 interface WebsiteSettingsProps {
   /** Public tracking id, used in the snippet, dashboard URLs and the
    *  publicId-keyed dashboard API (so the numeric id never reaches the browser). */
@@ -19,8 +24,10 @@ interface WebsiteSettingsProps {
   isDemo: boolean;
 }
 
-interface WebsiteData {
+interface WebsiteData extends Partial<PrivacySettings> {
+  defaultEventProperties?: string;
   canDeleteHistory: boolean;
+  currentIp?: string | null;
   name: string;
   domain: string;
   shareId?: string | null;
@@ -35,6 +42,10 @@ export function WebsiteSettings({
   const [copied, setCopied] = useState(false);
   const [name, setName] = useState("");
   const [domain, setDomain] = useState("");
+  const [privacy, setPrivacy] = useState<PrivacySettings>();
+  const savedSettings = useRef<Record<string, string | null>>({});
+  const [defaultProperties, setDefaultProperties] = useState("");
+  const [currentIp, setCurrentIp] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -58,6 +69,23 @@ export function WebsiteSettings({
         const data: WebsiteData = await res.json();
         setName(data.name);
         setDomain(data.domain);
+        const initialPrivacy =
+          data.excludedIps === undefined
+            ? undefined
+            : {
+                excludedIps: data.excludedIps,
+                excludedQueryParams: data.excludedQueryParams ?? "",
+                urlMasks: data.urlMasks ?? "",
+                allowedEventProperties: data.allowedEventProperties ?? null,
+              };
+        setPrivacy(initialPrivacy);
+        savedSettings.current = {
+          name: data.name,
+          domain: data.domain,
+          ...initialPrivacy,
+        };
+        setDefaultProperties(data.defaultEventProperties ?? "");
+        setCurrentIp(data.currentIp ?? null);
         setShareId(data.shareId ?? null);
         setCanDeleteHistory(data.canDeleteHistory === true);
       } catch (err) {
@@ -90,13 +118,20 @@ export function WebsiteSettings({
     e.preventDefault();
     if (isReadOnly) return;
     setMessage(null);
+    // Leave unrelated edits made in another tab untouched.
+    const current = { name: name.trim(), domain: domain.trim(), ...privacy };
+    const changes = Object.entries(current).filter(
+      ([key, value]) => value !== savedSettings.current[key],
+    );
+    if (!changes.length) return;
+
     setSaving(true);
     try {
       const res = await fetch(`/api/dashboard/websites/${publicId}`, {
         method: "PATCH",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), domain: domain.trim() }),
+        body: JSON.stringify(Object.fromEntries(changes)),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => null);
@@ -106,6 +141,7 @@ export function WebsiteSettings({
             `Failed to save (${res.status})`,
         );
       }
+      savedSettings.current = current;
       setMessage({ type: "success", text: "Settings saved successfully." });
     } catch (err) {
       setMessage({
@@ -247,6 +283,15 @@ export function WebsiteSettings({
                 placeholder="example.com"
               />
             </div>
+            {!isReadOnly && privacy && (
+              <WebsitePrivacyFields
+                privacy={privacy}
+                onChange={setPrivacy}
+                defaultProperties={defaultProperties}
+                currentIp={currentIp}
+                disabled={saving}
+              />
+            )}
             <div className="flex justify-end">
               <Button type="submit" disabled={isReadOnly || saving}>
                 {saving ? "Saving…" : "Save Changes"}
@@ -289,6 +334,12 @@ export function WebsiteSettings({
               {copied ? "Copied!" : "Copy"}
             </Button>
           </div>
+          {!isDemo && (
+            <p className="mt-3 text-sm text-gray-500 dark:text-gray-400">
+              By default, private and local visits are excluded. Event names are
+              tracked, and only allowed custom properties are stored.
+            </p>
+          )}
         </CardContent>
       </Card>
 
