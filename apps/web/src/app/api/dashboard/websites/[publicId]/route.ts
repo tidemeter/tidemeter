@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getPayload } from "payload";
+import { Forbidden, getPayload } from "payload";
 import config from "@payload-config";
 import { requireWebsiteAccess } from "@/lib/auth";
 import { isDemoMode } from "@/lib/demo";
@@ -61,10 +61,18 @@ export async function DELETE(_req: NextRequest, { params }: Ctx) {
   const auth = await requireWebsiteAccess(publicId, "write");
   if ("error" in auth) return auth.error;
   const payload = await getPayload({ config });
-  await payload.delete({
-    collection: "websites",
-    id: auth.websiteId,
-    overrideAccess: true,
-  });
+  try {
+    await payload.delete({
+      collection: "websites",
+      id: auth.websiteId,
+      user: auth.user,
+      overrideAccess: false,
+    });
+  } catch (error) {
+    if (error instanceof Forbidden) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+    throw error;
+  }
   return NextResponse.json({ ok: true });
 }

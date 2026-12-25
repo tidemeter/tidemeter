@@ -311,6 +311,15 @@ export const Websites: CollectionConfig = {
         return result;
       },
     ],
+    beforeDelete: [
+      async ({ id, req }) => {
+        // Payload has checked website deletion rights. Remove required references
+        // in the same transaction, including records created by other team members.
+        const where = { website: { equals: id } };
+        await req.payload.db.deleteMany({ collection: "funnels", where, req });
+        await req.payload.db.deleteMany({ collection: "api-keys", where, req });
+      },
+    ],
     // Drop the collect endpoint's resolution cache so domain/active changes
     // take effect without waiting for the 5-minute TTL. Note: the cache is
     // per-process, so in a multi-replica deployment this only clears the

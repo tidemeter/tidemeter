@@ -391,7 +391,7 @@ export function WebsiteSettings({
                 Delete Website
               </p>
               <p className="text-sm text-gray-500 dark:text-gray-400">
-                Permanently delete this website and all its analytics data.
+                Permanently delete this website, its funnels and its API keys.
               </p>
             </div>
             <div className="flex items-center gap-2">

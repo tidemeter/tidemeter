@@ -1,7 +1,11 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const payload = vi.hoisted(() => ({ auth: vi.fn(), find: vi.fn() }));
+const payload = vi.hoisted(() => ({
+  auth: vi.fn(),
+  find: vi.fn(),
+  delete: vi.fn(),
+}));
 const refreshDemoDates = vi.hoisted(() => vi.fn());
 vi.mock("@tidemeter/analytics", () => ({ refreshDemoDates }));
 vi.mock("payload", () => ({ getPayload: () => payload }));
@@ -166,6 +170,25 @@ describe.each([undefined, "false"])("DEMO_MODE=%s", (mode) => {
     expect(await requireWebsitePageAccess(sample.publicId)).toBeNull();
     expect(await requireWebsiteAccess(sample.publicId)).toMatchObject({
       error: { status: 403 },
+    });
+  });
+
+  it("enforces the collection's delete permissions even with read access", async () => {
+    payload.auth.mockResolvedValue({ user });
+    payload.find.mockResolvedValue({
+      docs: [{ ...sample, createdBy: user.id }],
+    });
+    await DELETE(
+      new NextRequest("https://example.test/", { method: "DELETE" }),
+      {
+        params: Promise.resolve({ publicId: sample.publicId }),
+      },
+    );
+    expect(payload.delete).toHaveBeenCalledWith({
+      collection: "websites",
+      id: String(sample.id),
+      user: { id: String(user.id), roles: user.roles },
+      overrideAccess: false,
     });
   });
 });
