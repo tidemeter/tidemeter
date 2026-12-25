@@ -441,6 +441,9 @@ export function WebsiteSettings({
           </CardTitle>
         </CardHeader>
         <CardContent>
+          {canDeleteHistory && !isReadOnly && (
+            <DeleteHistory publicId={publicId} />
+          )}
           <div className="flex items-center justify-between">
             <div>
               <p className="text-sm font-medium text-gray-900 dark:text-white">
@@ -474,12 +477,87 @@ export function WebsiteSettings({
             </div>
           </div>
           {confirmDelete && !deleting && (
-            <p className="mt-3 text-sm text-red-600 dark:text-red-400">
-              Are you sure? This action cannot be undone.
+            <p
+              role="alert"
+              className="mt-3 text-sm text-red-600 dark:text-red-400"
+            >
+              This action cannot be undone. Analytics will remain in the
+              database. To remove older records, use{" "}
+              <strong>Delete history</strong> before deleting this website.
             </p>
           )}
         </CardContent>
       </Card>
+    </div>
+  );
+}
+
+function DeleteHistory({ publicId }: { publicId: string }) {
+  const [before, setBefore] = useState("");
+  const [pending, setPending] = useState(false);
+  const [status, setStatus] = useState("");
+
+  async function remove() {
+    if (
+      !window.confirm(
+        `Permanently delete this site's events, sessions and identity links before ${before} at 00:00 UTC? This cannot be undone.`,
+      )
+    )
+      return;
+    setPending(true);
+    setStatus("");
+    try {
+      const response = await fetch(
+        `/api/dashboard/websites/${publicId}/history`,
+        {
+          method: "DELETE",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ before, confirm: true }),
+        },
+      );
+      if (!response.ok) throw new Error();
+      setStatus(`Deleted analytics before ${before} UTC.`);
+      setBefore("");
+    } catch {
+      setStatus(
+        "Could not finish deleting history. Check permissions and retry.",
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="mb-5 space-y-2 border-b border-gray-200 pb-5 text-sm dark:border-gray-800">
+      <label htmlFor="delete-before" className="font-medium">
+        Delete analytics before
+      </label>
+      <p className="text-gray-500 dark:text-gray-400">
+        Permanently remove this website’s events, sessions and identity links.
+        The selected UTC day and later data stay intact.
+      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <input
+          id="delete-before"
+          type="date"
+          min="1970-01-01"
+          max={new Date().toISOString().slice(0, 10)}
+          value={before}
+          onChange={(e) => setBefore(e.target.value)}
+          disabled={pending}
+          className="rounded-lg border border-gray-200 px-3 py-2 dark:border-gray-700 dark:bg-gray-800"
+        />
+        <Button
+          type="button"
+          variant="danger"
+          onClick={remove}
+          disabled={!before || pending}
+        >
+          {pending ? "Deleting…" : "Delete history"}
+        </Button>
+      </div>
+      <p role="status">{status}</p>
     </div>
   );
 }

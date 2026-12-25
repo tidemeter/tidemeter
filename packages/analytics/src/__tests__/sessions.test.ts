@@ -136,6 +136,55 @@ const databases = [
 
 for (const { type, url } of databases) {
   it.skipIf(!url)(
+    `${type} deletes only the selected website's history before the UTC cutoff`,
+    async () => {
+      const repo = await createAnalyticsRepository(
+        type === "postgresql" ? { type, url } : { type, clickhouseUrl: url },
+      );
+      const websiteId = randomUUID();
+      const other = randomUUID();
+      // Links are stamped by the database. Put the kept test visit on the next UTC day.
+      const before = new Date(Math.max(Date.now(), dateRange.to.getTime()));
+      before.setUTCHours(24, 0, 0, 0);
+      const range = { from: dateRange.from, to: before };
+      try {
+        await repo.insertEvents([
+          event(0, "/old", { websiteId, sessionId: randomUUID() }),
+          event(0, "/other", { websiteId: other, sessionId: randomUUID() }),
+          event(0, "/kept", {
+            websiteId,
+            sessionId: randomUUID(),
+            timestamp: before,
+          }),
+        ]);
+        await repo.linkVisitorIdentity(websiteId, "visitor", "old-account");
+        await repo.linkVisitorIdentity(other, "visitor", "other-account");
+        await repo.deleteAnalyticsBefore(websiteId, before);
+        expect((await repo.getStats({ websiteId, dateRange })).pageviews).toBe(
+          0,
+        );
+        expect(
+          (await repo.getVisitors(websiteId, dateRange, 1, 10)).total,
+        ).toBe(0);
+        expect(
+          (await repo.getStats({ websiteId: other, dateRange })).pageviews,
+        ).toBe(1);
+        const pages = await repo.getBreakdown(
+          { websiteId, dateRange: range },
+          "url_path",
+        );
+        expect(pages.data).toMatchObject([{ value: "/kept" }]);
+        const kept = await repo.getVisitors(websiteId, range, 1, 10);
+        expect(kept.data[0].userId).toBeUndefined();
+        const untouched = await repo.getVisitors(other, range, 1, 10);
+        expect(untouched.data[0].userId).toBe("other-account");
+      } finally {
+        await repo.close();
+      }
+    },
+  );
+
+  it.skipIf(!url)(
     `${type} filters pageviews and their complete sessions consistently`,
     async () => {
       const repo = await createAnalyticsRepository(

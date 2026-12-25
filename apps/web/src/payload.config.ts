@@ -6,6 +6,7 @@ import { lexicalEditor } from "@payloadcms/richtext-lexical";
 import { runMigrations, runClickHouseMigrations } from "@tidemeter/analytics";
 import { buildEmailAdapter } from "./lib/email";
 import { isDemoMode } from "./lib/demo";
+import { startAnalyticsExpiry } from "./lib/analytics-expiry";
 import { trafficExclusions } from "./lib/ingestion/ip";
 import { getSessionSaltSecret, privacyRules } from "./lib/ingestion/privacy";
 import { Users } from "./payload/collections/users";
@@ -142,6 +143,8 @@ export default buildConfig({
         console.error("[payload:onInit] Demo seed failed:", err);
         throw err;
       }
+    } else {
+      startAnalyticsExpiry();
     }
   },
 

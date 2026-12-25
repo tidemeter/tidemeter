@@ -292,6 +292,8 @@ export interface AnalyticsRepository {
   insertEvent(event: PageEvent): Promise<void>;
   insertEvents(events: PageEvent[]): Promise<void>;
   upsertSession(session: Session): Promise<void>;
+  /** Exclusive UTC date boundary. Only scheduled expiry passes null for all sites. */
+  deleteAnalyticsBefore(websiteId: string | null, before: Date): Promise<void>;
 
   // Read operations
   getStats(query: StatsQuery): Promise<StatsResult>;

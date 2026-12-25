@@ -134,6 +134,24 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     await this.client.close();
   }
 
+  async deleteAnalyticsBefore(websiteId: string | null, before: Date) {
+    const site = websiteId === null ? "" : "AND website_id = {websiteId:UUID}";
+    // Include the legacy sessions table even though current reports group events.
+    for (const [table, column] of [
+      ["page_events", "timestamp"],
+      ["sessions", "started_at"],
+      ["visitor_identities", "linked_at"],
+    ]) {
+      await this.client.command({
+        query: `ALTER TABLE ${table} DELETE WHERE ${column} < {before:DateTime} ${site} SETTINGS mutations_sync = 1`,
+        query_params: {
+          before: Math.floor(before.getTime() / 1000),
+          ...(websiteId === null ? {} : { websiteId: websiteUUID(websiteId) }),
+        },
+      });
+    }
+  }
+
   private buildFilterClause(
     filters?: StatsFilter[],
     table: "page_events" | "sessions" = "page_events",

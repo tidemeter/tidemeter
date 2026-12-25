@@ -5,6 +5,7 @@ import {
   eq,
   and,
   gte,
+  lt,
   lte,
   sql,
   desc,
@@ -187,6 +188,28 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
 
   async close(): Promise<void> {
     await this.client.end();
+  }
+
+  async deleteAnalyticsBefore(websiteId: string | null, before: Date) {
+    const site = (column: PgColumn) =>
+      websiteId === null ? undefined : eq(column, websiteId);
+
+    await this.db.transaction(async (tx) => {
+      await tx
+        .delete(pageEvents)
+        .where(and(site(pageEvents.websiteId), lt(pageEvents.timestamp, before)));
+      await tx
+        .delete(sessions)
+        .where(and(site(sessions.websiteId), lt(sessions.startedAt, before)));
+      await tx
+        .delete(visitorIdentities)
+        .where(
+          and(
+            site(visitorIdentities.websiteId),
+            lt(visitorIdentities.linkedAt, before),
+          ),
+        );
+    });
   }
 
   private pageviewWhere({ websiteId, dateRange, filters }: StatsQuery) {
