@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.27](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.26...tidemeter-v0.1.27) (2026-12-25)
+
+
+### Features
+
+* preview website settings with read-only sample data in demo mode ([c426a44](https://github.com/tidemeter/tidemeter/commit/c426a44d6156ffaac38dac8a1aa3f10278236852))
+
 ## [0.1.26](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.25...tidemeter-v0.1.26) (2026-12-25)
 
 
