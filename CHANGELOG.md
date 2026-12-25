@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.24](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.23...tidemeter-v0.1.24) (2026-12-25)
+
+
+### Bug Fixes
+
+* delete funnels and API keys with their website. ([d34f690](https://github.com/tidemeter/tidemeter/commit/d34f6903ce7a241de62de40d4038d2e3c9d77306))
+* respect website permissions in the dashboard. ([90482a3](https://github.com/tidemeter/tidemeter/commit/90482a365c3163450ba672548cccf16b1feef0fc))
+* show demo dashboard ([87e31f9](https://github.com/tidemeter/tidemeter/commit/87e31f9b9579625497ae388887b0792738e37e47))
+
 ## [0.1.23](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.22...tidemeter-v0.1.23) (2026-12-24)
 
 
