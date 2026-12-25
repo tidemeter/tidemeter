@@ -5,6 +5,8 @@ import { getAccessibleWebsite } from "./websites";
 
 type AuthSuccess = {
   user: { id: string; roles: string[] };
+  canEdit: boolean;
+  isOwner: boolean;
   /** Canonical numeric website id that analytics data is keyed by. */
   websiteId: string;
 };
@@ -12,7 +14,7 @@ type AuthFailure = { error: NextResponse };
 type AuthResult = AuthSuccess | AuthFailure;
 
 /**
- * Authenticate the current request and verify the user owns the given website.
+ * Authenticate the current request and check the requested website permission.
  *
  * `param` may be the public tracking id (`publicId`) or a legacy numeric row
  * id. On success returns the user plus the canonical numeric `websiteId` to use
@@ -20,9 +22,9 @@ type AuthResult = AuthSuccess | AuthFailure;
  */
 export async function requireWebsiteAccess(
   param: string,
-  access: "read" | "write" = "read",
+  access: "read" | "write" | "owner" = "read",
 ): Promise<AuthResult> {
-  if (isDemoMode() && access === "write") {
+  if (isDemoMode() && access !== "read") {
     return {
       error: NextResponse.json({ error: "Demo is read-only" }, { status: 403 }),
     };
@@ -35,8 +37,12 @@ export async function requireWebsiteAccess(
     };
   }
 
-  const website = await getAccessibleWebsite(user, param);
-  if (!website) {
+  const site = await getAccessibleWebsite(user, param);
+  if (
+    !site ||
+    (access === "write" && !site.canEdit) ||
+    (access === "owner" && !site.isOwner)
+  ) {
     return {
       error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
     };
@@ -44,6 +50,8 @@ export async function requireWebsiteAccess(
 
   return {
     user: { id: String(user.id), roles: user.roles ?? [] },
-    websiteId: String(website.id),
+    websiteId: String(site.website.id),
+    canEdit: site.canEdit,
+    isOwner: site.isOwner,
   };
 }

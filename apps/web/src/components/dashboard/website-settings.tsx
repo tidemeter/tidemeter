@@ -11,26 +11,25 @@ import {
   Button,
   Spinner,
 } from "@tidemeter/ui";
-
 interface WebsiteSettingsProps {
   /** Public tracking id, used in the snippet, dashboard URLs and the
    *  publicId-keyed dashboard API (so the numeric id never reaches the browser). */
   publicId: string;
-  isReadOnly?: boolean;
+  isReadOnly: boolean;
+  isDemo: boolean;
 }
 
 interface WebsiteData {
-  id: string;
+  canDeleteHistory: boolean;
   name: string;
   domain: string;
-  isActive: boolean;
-  timezone?: string;
   shareId?: string | null;
 }
 
 export function WebsiteSettings({
   publicId,
-  isReadOnly = false,
+  isReadOnly,
+  isDemo,
 }: WebsiteSettingsProps) {
   const router = useRouter();
   const [copied, setCopied] = useState(false);
@@ -40,6 +39,7 @@ export function WebsiteSettings({
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [canDeleteHistory, setCanDeleteHistory] = useState(false);
   const [message, setMessage] = useState<{
     type: "success" | "error";
     text: string;
@@ -59,6 +59,7 @@ export function WebsiteSettings({
         setName(data.name);
         setDomain(data.domain);
         setShareId(data.shareId ?? null);
+        setCanDeleteHistory(data.canDeleteHistory === true);
       } catch (err) {
         setFetchError(
           err instanceof Error ? err.message : "Failed to load website.",
@@ -72,7 +73,7 @@ export function WebsiteSettings({
 
   // The public tracking id goes into the snippet and dashboard URLs and keys
   // the publicId-based dashboard API.
-  const origin = isReadOnly
+  const origin = isDemo
     ? "https://analytics.example.com"
     : typeof window !== "undefined"
       ? window.location.origin
@@ -100,7 +101,9 @@ export function WebsiteSettings({
       if (!res.ok) {
         const body = await res.json().catch(() => null);
         throw new Error(
-          body?.errors?.[0]?.message ?? `Failed to save (${res.status})`,
+          body?.error ??
+            body?.errors?.[0]?.message ??
+            `Failed to save (${res.status})`,
         );
       }
       setMessage({ type: "success", text: "Settings saved successfully." });
@@ -185,7 +188,9 @@ export function WebsiteSettings({
             Website Settings
           </h1>
           <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            Configure tracking for this website
+            {isReadOnly
+              ? "Website settings are read-only."
+              : "Configure tracking for this website"}
           </p>
         </div>
       </div>
@@ -258,7 +263,7 @@ export function WebsiteSettings({
         </CardHeader>
         <CardContent>
           <p className="mb-3 text-sm text-gray-600 dark:text-gray-300">
-            {isReadOnly ? (
+            {isDemo ? (
               "Example only. The demo uses sample data and does not collect visits."
             ) : (
               <>
@@ -278,7 +283,7 @@ export function WebsiteSettings({
               variant="secondary"
               size="sm"
               className="absolute right-2 top-2"
-              disabled={isReadOnly}
+              disabled={isDemo}
               onClick={handleCopy}
             >
               {copied ? "Copied!" : "Copy"}
@@ -407,7 +412,7 @@ export function WebsiteSettings({
               <Button
                 variant="danger"
                 onClick={handleDelete}
-                disabled={isReadOnly || deleting}
+                disabled={!canDeleteHistory || deleting}
               >
                 {deleting
                   ? "Deleting…"

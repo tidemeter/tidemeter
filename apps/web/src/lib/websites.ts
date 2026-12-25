@@ -1,8 +1,9 @@
-import { getPayload } from "payload";
+import { getPayload, type Payload } from "payload";
 import { redirect } from "next/navigation";
 import config from "@payload-config";
 import type { User, Website } from "@/payload-types";
-import { canAccessWebsite } from "@/lib/website-access";
+import { isWebsiteRowId } from "@/lib/validation";
+import { getWebsitePermissions } from "@/lib/website-access";
 import { getDashboardUser, getDashboardWebsites } from "./dashboard";
 import { isDemoMode } from "./demo";
 
@@ -16,9 +17,10 @@ import { isDemoMode } from "./demo";
  * Analytics data is keyed by the numeric row id, so callers that need to query
  * analytics should use `String(website.id)` from the returned record.
  */
-async function resolveWebsite(param: string): Promise<Website | null> {
-  const payload = await getPayload({ config });
-
+async function resolveWebsite(
+  payload: Payload,
+  param: string,
+): Promise<Website | null> {
   // Resolve by public id first so a public id always wins; only fall back to
   // the legacy numeric row id when nothing matches. This removes any ambiguity
   // between a public id and another website's numeric id.
@@ -30,9 +32,7 @@ async function resolveWebsite(param: string): Promise<Website | null> {
   });
   if (byPublicId.docs[0]) return byPublicId.docs[0] as Website;
 
-  // Only attempt an id match for numeric values; the id column is a serial
-  // integer and a non-numeric value would be an invalid comparison.
-  if (/^\d+$/.test(param)) {
+  if (isWebsiteRowId(param)) {
     const byId = await payload.find({
       collection: "websites",
       where: { id: { equals: param } },
@@ -47,17 +47,22 @@ async function resolveWebsite(param: string): Promise<Website | null> {
 
 export async function getAccessibleWebsite(user: User, param: string) {
   if (isDemoMode()) {
-    const [site] = await getDashboardWebsites(user);
-    return site?.publicId === param ? site : null;
+    const [website] = await getDashboardWebsites(user);
+    return website?.publicId === param
+      ? { website, canEdit: false, isOwner: false }
+      : null;
   }
 
-  const site = await resolveWebsite(param);
-  if (!site || !(await canAccessWebsite(user, site))) return null;
-  return site;
+  const payload = await getPayload({ config });
+  const website = await resolveWebsite(payload, param);
+  if (!website) return null;
+  const permissions = await getWebsitePermissions(payload, user, website);
+  return permissions ? { website, ...permissions } : null;
 }
 
 export type WebsitePageAccess = {
-  website: Website;
+  website: Pick<Website, "id" | "publicId" | "name" | "domain" | "isActive">;
+  canEdit: boolean;
   /** Canonical numeric id that analytics data is keyed by. */
   numericId: string;
   /** Public tracking id used in client-side links and APIs. */
@@ -84,8 +89,9 @@ export async function requireWebsitePageAccess(
   const user = await getDashboardUser();
   if (!user) return null;
 
-  const website = await getAccessibleWebsite(user, param);
-  if (!website) return null;
+  const access = await getAccessibleWebsite(user, param);
+  if (!access) return null;
+  const { website, canEdit } = access;
 
   const publicId = String(website.publicId ?? website.id);
   // Send legacy numeric URLs to the canonical public-id URL.
@@ -93,6 +99,7 @@ export async function requireWebsitePageAccess(
 
   return {
     website,
+    canEdit,
     numericId: String(website.id),
     publicId,
   };

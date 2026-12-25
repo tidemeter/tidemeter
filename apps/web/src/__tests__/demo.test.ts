@@ -177,6 +177,7 @@ describe.each([undefined, "false"])("DEMO_MODE=%s", (mode) => {
     expect(payload.find).toHaveBeenCalledWith(
       expect.objectContaining({
         collection: "websites",
+        select: { publicId: true, name: true, domain: true, isActive: true },
         user: owner,
         overrideAccess: false,
         limit: 100,

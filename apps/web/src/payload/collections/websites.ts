@@ -1,5 +1,10 @@
-import type { CollectionConfig, Where } from "payload";
+import { APIError, type CollectionConfig } from "payload";
 import { randomBytes } from "crypto";
+import { databaseText } from "@/lib/validation";
+import {
+  getWebsitePermissions,
+  websiteAccessFilter,
+} from "@/lib/website-access";
 import { invalidateWebsiteCache } from "@/lib/website-cache";
 
 /**
@@ -219,6 +224,18 @@ export const Websites: CollectionConfig = {
       type: "text",
       unique: true,
       label: "Public Share ID",
+      access: {
+        // The link grants access without signing in. Keep it out of viewer responses.
+        read: async ({ req, doc }) => {
+          if (!doc?.shareId || doc.team === undefined) return false;
+          const permissions = await getWebsitePermissions(
+            req.payload,
+            req.user,
+            doc,
+          );
+          return permissions?.canEdit === true;
+        },
+      },
       admin: {
         description: "Set to make dashboard publicly accessible via share link",
       },
@@ -276,8 +293,30 @@ export const Websites: CollectionConfig = {
     },
   ],
   hooks: {
+    beforeValidate: [
+      ({ data }) => {
+        if (typeof data?.name === "string") data.name = data.name.trim();
+        if (typeof data?.domain === "string") {
+          data.domain = data.domain.trim().toLowerCase();
+        }
+        return data;
+      },
+    ],
     beforeChange: [
       async ({ req, operation, data, originalDoc }) => {
+        // Direct Payload writes do not pass through the dashboard's validation.
+        for (const value of Object.values(data)) {
+          if (
+            typeof value === "string" &&
+            !databaseText.safeParse(value).success
+          ) {
+            throw new APIError(
+              "Website text contains invalid characters.",
+              400,
+            );
+          }
+        }
+
         // Sync logic: createdBy, publicId.
         const result = applyWebsiteBeforeChange({
           req,
@@ -352,132 +391,8 @@ export const Websites: CollectionConfig = {
       });
       return memberships.totalDocs > 0;
     },
-    read: async ({ req }): Promise<boolean | Where> => {
-      const roles = req.user?.roles;
-      if (Array.isArray(roles) && roles.includes("admin")) return true;
-      if (!req.user) return false;
-
-      // Find teams this user is a member of (any role: owner, admin, viewer).
-      // Use a high limit to handle users in many teams (1000 is a safe cap).
-      const memberships = await req.payload.find({
-        collection: "team-members",
-        where: { user: { equals: req.user.id } },
-        limit: 1000,
-        depth: 0,
-      });
-
-      const teamIds = memberships.docs.map((m) =>
-        typeof m.team === "object" ? m.team.id : m.team,
-      );
-
-      // Two-mode ownership:
-      // - Personal site (team is null): only creator can read.
-      // - Team site (team is set): any team member can read.
-      if (teamIds.length === 0) {
-        return {
-          and: [
-            { createdBy: { equals: req.user.id } },
-            { team: { equals: null } },
-          ],
-        };
-      }
-
-      return {
-        or: [
-          // Personal site: creator
-          { createdBy: { equals: req.user.id }, team: { equals: null } },
-          // Team site: any team member
-          { team: { in: teamIds } },
-        ],
-      };
-    },
-    update: async ({ req }): Promise<boolean | Where> => {
-      const roles = req.user?.roles;
-      if (Array.isArray(roles) && roles.includes("admin")) return true;
-      if (!req.user) return false;
-
-      // Find teams where this user is an owner or admin.
-      // Use a high limit to handle users in many teams.
-      const memberships = await req.payload.find({
-        collection: "team-members",
-        where: {
-          and: [
-            { user: { equals: req.user.id } },
-            { role: { in: ["owner", "admin"] } },
-          ],
-        },
-        limit: 1000,
-        depth: 0,
-      });
-
-      const teamIds = memberships.docs.map((m) =>
-        typeof m.team === "object" ? m.team.id : m.team,
-      );
-
-      // Two-mode ownership:
-      // - Personal site (team is null): only creator can update.
-      // - Team site (team is set): team owner/admin can update.
-      if (teamIds.length === 0) {
-        return {
-          and: [
-            { createdBy: { equals: req.user.id } },
-            { team: { equals: null } },
-          ],
-        };
-      }
-
-      return {
-        or: [
-          // Personal site: creator
-          { createdBy: { equals: req.user.id }, team: { equals: null } },
-          // Team site: team owner/admin
-          { team: { in: teamIds } },
-        ],
-      };
-    },
-    delete: async ({ req }): Promise<boolean | Where> => {
-      const roles = req.user?.roles;
-      if (Array.isArray(roles) && roles.includes("admin")) return true;
-      if (!req.user) return false;
-
-      // Find teams where this user is an owner.
-      // Use a high limit to handle users in many teams.
-      const memberships = await req.payload.find({
-        collection: "team-members",
-        where: {
-          and: [
-            { user: { equals: req.user.id } },
-            { role: { equals: "owner" } },
-          ],
-        },
-        limit: 1000,
-        depth: 0,
-      });
-
-      const teamIds = memberships.docs.map((m) =>
-        typeof m.team === "object" ? m.team.id : m.team,
-      );
-
-      // Two-mode ownership:
-      // - Personal site (team is null): only creator can delete.
-      // - Team site (team is set): team owner can delete.
-      if (teamIds.length === 0) {
-        return {
-          and: [
-            { createdBy: { equals: req.user.id } },
-            { team: { equals: null } },
-          ],
-        };
-      }
-
-      return {
-        or: [
-          // Personal site: creator
-          { createdBy: { equals: req.user.id }, team: { equals: null } },
-          // Team site: team owner
-          { team: { in: teamIds } },
-        ],
-      };
-    },
+    read: ({ req }) => websiteAccessFilter(req, "read"),
+    update: ({ req }) => websiteAccessFilter(req, "write"),
+    delete: ({ req }) => websiteAccessFilter(req, "owner"),
   },
 };

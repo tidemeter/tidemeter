@@ -14,6 +14,10 @@ export default async function WebsiteSettingsPage({ params }: Props) {
   if (!access) notFound();
 
   return (
-    <WebsiteSettings publicId={access.publicId} isReadOnly={isDemoMode()} />
+    <WebsiteSettings
+      publicId={access.publicId}
+      isReadOnly={!access.canEdit}
+      isDemo={isDemoMode()}
+    />
   );
 }

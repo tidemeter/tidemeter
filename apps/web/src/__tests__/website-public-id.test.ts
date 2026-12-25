@@ -1,25 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   applyWebsiteBeforeChange,
   generatePublicId,
 } from "@/payload/collections/websites";
-
-// Inline copy of the sync logic from canAccessWebsite for unit testing
-// without pulling in Payload or Next request context.
-function canAccessWebsiteSync(
-  user: { id: string | number; roles?: string[] } | null | undefined,
-  website: { createdBy: unknown; team?: unknown },
-): boolean {
-  if (!user) return false;
-  const roles = user.roles ?? [];
-  if (roles.includes("admin")) return true;
-  // Personal website: creator is the sole owner.
-  if (!website.team) {
-    return String(website.createdBy) === String(user.id);
-  }
-  // Team-owned website: `createdBy` is audit metadata only.
-  return false;
-}
+import { getWebsitePermissions } from "@/lib/website-access";
 
 const PUBLIC_ID_RE = /^[A-Za-z0-9_-]{16}$/;
 
@@ -90,39 +74,42 @@ describe("applyWebsiteBeforeChange", () => {
   });
 });
 
-describe("canAccessWebsiteSync", () => {
-  it("denies an unauthenticated user", () => {
-    expect(canAccessWebsiteSync(null, { createdBy: 1 })).toBe(false);
-    expect(canAccessWebsiteSync(undefined, { createdBy: 1 })).toBe(false);
+describe("getWebsitePermissions", () => {
+  const personal = { createdBy: 5 };
+  const teamSite = { ...personal, team: 10 };
+  const payload = { find: vi.fn() };
+  const owner = { canEdit: true, isOwner: true };
+
+  it("denies an unauthenticated user", async () => {
+    expect(await getWebsitePermissions(payload, null, personal)).toBeNull();
   });
 
-  it("allows the creator of a personal website (no team)", () => {
-    expect(canAccessWebsiteSync({ id: 5 }, { createdBy: 5 })).toBe(true);
-    expect(canAccessWebsiteSync({ id: "5" }, { createdBy: 5 })).toBe(true);
-  });
-
-  it("denies a non-creator of a personal website", () => {
-    expect(canAccessWebsiteSync({ id: 9 }, { createdBy: 5 })).toBe(false);
-  });
-
-  it("denies the creator of a team-owned website (createdBy is audit only)", () => {
-    expect(canAccessWebsiteSync({ id: 5 }, { createdBy: 5, team: 10 })).toBe(
-      false,
+  it.each([5, "5"])("allows a personal site creator with id %j", async (id) => {
+    expect(await getWebsitePermissions(payload, { id }, personal)).toEqual(
+      owner,
     );
   });
 
-  it("allows an admin regardless of ownership or team", () => {
+  it("denies a non-creator of a personal site", async () => {
     expect(
-      canAccessWebsiteSync({ id: 9, roles: ["admin"] }, { createdBy: 5 }),
-    ).toBe(true);
+      await getWebsitePermissions(payload, { id: 9 }, personal),
+    ).toBeNull();
+  });
+
+  it("denies the creator of a team site after leaving the team", async () => {
+    payload.find.mockResolvedValueOnce({ docs: [] });
     expect(
-      canAccessWebsiteSync(
-        { id: 9, roles: ["admin"] },
-        {
-          createdBy: 5,
-          team: 10,
-        },
-      ),
-    ).toBe(true);
+      await getWebsitePermissions(payload, { id: 5 }, teamSite),
+    ).toBeNull();
+  });
+
+  it("allows global admins on both personal and team sites", async () => {
+    const admin = { id: 9, roles: ["admin"] };
+    expect(await getWebsitePermissions(payload, admin, personal)).toEqual(
+      owner,
+    );
+    expect(await getWebsitePermissions(payload, admin, teamSite)).toEqual(
+      owner,
+    );
   });
 });

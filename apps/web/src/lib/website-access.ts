@@ -1,57 +1,71 @@
-import { getPayload } from "payload";
-import config from "@payload-config";
+import type { Payload, PayloadRequest, Where } from "payload";
+import type { Website } from "@/payload-types";
 
-/**
- * Extract the scalar id from a Payload relationship value
- * (can be a number, string, or populated object with `.id`).
- */
-function getRelationId(val: unknown): string | null {
-  if (val == null) return null;
-  if (typeof val === "object") return String((val as { id: unknown }).id);
-  return String(val);
+function relationId(value: number | { id: number }) {
+  return typeof value === "object" ? value.id : value;
 }
 
-/**
- * Authorization predicate for website access.
- *
- * Uses two ownership modes:
- * - Personal website (`team === null`): creator or global admin.
- * - Team-owned website (`team !== null`): team membership is the source of
- *   truth. `createdBy` is treated as audit metadata only.
- *
- * Grants read access when the user is:
- * 1. A global application admin, or
- * 2. The creator of a personal website (no team), or
- * 3. A member of the team that owns the website (any role: owner, admin, viewer).
- */
-export async function canAccessWebsite(
+/** Scope a Payload query to accessible websites, directly or through a funnel. */
+export async function websiteAccessFilter(
+  req: PayloadRequest,
+  access: "read" | "write" | "owner",
+  prefix: "" | "website." = "",
+): Promise<boolean | Where> {
+  if (!req.user) return false;
+  if (req.user.roles?.includes("admin")) return true;
+
+  const where: Where = { user: { equals: req.user.id } };
+  if (access === "write") where.role = { in: ["owner", "admin"] };
+  if (access === "owner") where.role = { equals: "owner" };
+
+  const memberships = await req.payload.find({
+    collection: "team-members",
+    where,
+    select: { team: true },
+    pagination: false,
+    depth: 0,
+    req,
+  });
+  const teamIds = memberships.docs.map((member) => relationId(member.team));
+  const personal: Where = {
+    [prefix + "team"]: { equals: null },
+    [prefix + "createdBy"]: { equals: req.user.id },
+  };
+  if (!teamIds.length) return personal;
+  return { or: [personal, { [prefix + "team"]: { in: teamIds } }] };
+}
+
+/** A missing membership grants no access, even if the user created the team site. */
+export async function getWebsitePermissions(
+  payload: Pick<Payload, "find">,
   user: { id: string | number; roles?: string[] } | null | undefined,
-  website: { createdBy: unknown; team?: unknown },
-): Promise<boolean> {
-  if (!user) return false;
-  const roles = user.roles ?? [];
-  if (roles.includes("admin")) return true;
+  website: Pick<Website, "createdBy" | "team">,
+) {
+  if (!user) return null;
+  if (user.roles?.includes("admin")) return { canEdit: true, isOwner: true };
 
-  // Personal website: creator is the sole owner.
-  const teamId = getRelationId(website.team);
-  if (!teamId) {
-    return String(website.createdBy) === String(user.id);
+  if (!website.team) {
+    return String(relationId(website.createdBy)) === String(user.id)
+      ? { canEdit: true, isOwner: true }
+      : null;
   }
 
-  // Team-owned website: check membership. `createdBy` is audit metadata only.
-  try {
-    const payload = await getPayload({ config });
-    const memberships = await payload.find({
-      collection: "team-members",
-      where: {
-        and: [{ team: { equals: teamId } }, { user: { equals: user.id } }],
-      },
-      limit: 1,
-      depth: 0,
-    });
-    return memberships.totalDocs > 0;
-  } catch {
-    // If the team-members collection is unavailable, fall through to deny.
-    return false;
-  }
+  const memberships = await payload.find({
+    collection: "team-members",
+    where: {
+      and: [
+        { team: { equals: relationId(website.team) } },
+        { user: { equals: user.id } },
+      ],
+    },
+    select: { role: true },
+    limit: 1,
+    depth: 0,
+  });
+  const role = memberships.docs[0]?.role;
+  if (!role) return null;
+  return {
+    canEdit: role === "owner" || role === "admin",
+    isOwner: role === "owner",
+  };
 }

@@ -28,6 +28,7 @@ export const getDashboardWebsites = cache(async (user: User | null) => {
   if (!isDemoMode()) {
     const { docs } = await payload.find({
       collection: "websites",
+      select: { publicId: true, name: true, domain: true, isActive: true },
       limit: 100,
       depth: 0,
       user,

@@ -1,8 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Forbidden, getPayload } from "payload";
+import { z } from "zod";
 import config from "@payload-config";
 import { requireWebsiteAccess } from "@/lib/auth";
-import { isDemoMode } from "@/lib/demo";
+import { databaseText } from "@/lib/validation";
+
+const settings = z
+  .object({
+    name: databaseText.trim().min(1, "Website name is required."),
+    domain: databaseText.trim().toLowerCase().min(1, "Domain is required."),
+    shareId: databaseText.nullable(),
+  })
+  .partial();
 
 type Ctx = { params: Promise<{ publicId: string }> };
 
@@ -22,43 +31,59 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
     overrideAccess: true,
     depth: 0,
   });
-  return NextResponse.json({
-    name: w.name,
-    domain: w.domain,
-    shareId: isDemoMode() ? null : w.shareId ?? null,
-  });
+  return NextResponse.json(
+    {
+      name: w.name,
+      domain: w.domain,
+      shareId: auth.canEdit ? (w.shareId ?? null) : null,
+      canDeleteHistory: auth.isOwner,
+    },
+    { headers: { "Cache-Control": "private, no-store" } },
+  );
 }
 
 export async function PATCH(req: NextRequest, { params }: Ctx) {
   const { publicId } = await params;
   const auth = await requireWebsiteAccess(publicId, "write");
   if ("error" in auth) return auth.error;
-  const body = await req.json().catch(() => ({}));
-  const data: Record<string, unknown> = {};
-  if (typeof body.name === "string") data.name = body.name;
-  if (typeof body.domain === "string") data.domain = body.domain;
-  if ("shareId" in body) {
-    if (body.shareId === null || typeof body.shareId === "string") {
-      data.shareId = body.shareId;
-    }
+  const body = await req.json().catch(() => null);
+  const parsed = settings.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0].message },
+      { status: 400 },
+    );
   }
   const payload = await getPayload({ config });
-  const w = await payload.update({
-    collection: "websites",
-    id: auth.websiteId,
-    data,
-    overrideAccess: true,
-  });
-  return NextResponse.json({
-    name: w.name,
-    domain: w.domain,
-    shareId: w.shareId ?? null,
-  });
+  try {
+    const w = await payload.update({
+      collection: "websites",
+      id: auth.websiteId,
+      data: parsed.data,
+      user: auth.user,
+      overrideAccess: false,
+    });
+    return NextResponse.json({
+      name: w.name,
+      domain: w.domain,
+      shareId: w.shareId ?? null,
+    });
+  } catch (error) {
+    if (error instanceof Forbidden) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+    // Database errors can include the entire row, including IPs and share links.
+    console.error("[websites] Failed to update website settings");
+    return NextResponse.json(
+      { error: "Could not save website settings." },
+      { status: 500 },
+    );
+  }
 }
 
 export async function DELETE(_req: NextRequest, { params }: Ctx) {
   const { publicId } = await params;
-  const auth = await requireWebsiteAccess(publicId, "write");
+  const auth = await requireWebsiteAccess(publicId, "owner");
   if ("error" in auth) return auth.error;
   const payload = await getPayload({ config });
   try {

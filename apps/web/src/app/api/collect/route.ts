@@ -4,6 +4,7 @@ import { getPayload } from "payload";
 import config from "@payload-config";
 import { processEvent } from "@/lib/ingestion/processor";
 import { isDemoMode } from "@/lib/demo";
+import { isWebsiteRowId } from "@/lib/validation";
 import { getCachedWebsite, setCachedWebsite } from "@/lib/website-cache";
 
 // Valid website lookups are cached (in @/lib/website-cache) for 5 minutes to
@@ -111,7 +112,7 @@ async function resolveWebsite(
     doc = byPublicId.docs[0] as
       | { id: string | number; domain: string }
       | undefined;
-    if (!doc && /^\d+$/.test(websiteId)) {
+    if (!doc && isWebsiteRowId(websiteId)) {
       const byId = await payload.find({
         collection: "websites",
         where: {
@@ -123,7 +124,10 @@ async function resolveWebsite(
       doc = byId.docs[0] as { id: string | number; domain: string } | undefined;
     }
     if (doc) {
-      const resolved = { id: String(doc.id), domain: doc.domain };
+      const resolved = {
+        id: String(doc.id),
+        domain: doc.domain.trim().toLowerCase(),
+      };
       setCachedWebsite(websiteId, resolved);
       return resolved;
     }
