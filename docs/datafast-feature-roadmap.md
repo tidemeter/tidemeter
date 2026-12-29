@@ -6,7 +6,7 @@
 
 DataFast's most useful idea for TideMeter is making [one chosen outcome](https://datafa.st/docs/set-number-one-kpi) visible throughout the dashboard. Its [revenue attribution](https://datafa.st/docs/api/website/breakdowns/referrers) is the biggest new capability for sites that sell something. Build it on the same reports once the source of a conversion is dependable.
 
-**Implementation status.** Priority 1 is implemented in [Overview → Goals](../apps/web/src/components/analytics/goals-dashboard.tsx). Teams can preview an event or success page, pin a primary goal and compare same-session conversions by source, campaign and entry page. Ranks 2–8 remain proposals.
+**Implementation status.** Priorities 1 and 2 are implemented. [Sources](../apps/web/src/components/analytics/breakdown-tabs.tsx) groups traffic by channel and shows referrers and all five UTM tags. In [Goals](../apps/web/src/components/analytics/goals-dashboard.tsx), teams can pin an event or success page, compare same-session conversions by channel, source, campaign and entry page, and break down events by allowed properties. Ranks 3–8 remain proposals.
 
 ## Baseline before Goals (0.1.26)
 

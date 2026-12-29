@@ -56,10 +56,13 @@ const TABS: BreakdownTab[] = [
       </svg>
     ),
     panels: [
+      { property: "channel", title: "Channels" },
       { property: "referrer_domain", title: "Referrers" },
       { property: "utm_source", title: "UTM Source" },
       { property: "utm_medium", title: "UTM Medium" },
       { property: "utm_campaign", title: "UTM Campaign" },
+      { property: "utm_content", title: "UTM Content" },
+      { property: "utm_term", title: "UTM Term" },
     ],
   },
   {

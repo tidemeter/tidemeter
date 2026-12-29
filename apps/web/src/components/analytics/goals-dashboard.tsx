@@ -3,10 +3,13 @@
 import { useState } from "react";
 import type { GoalMetrics, GoalResult } from "@tidemeter/analytics";
 import { Button, Card } from "@tidemeter/ui";
+import type { getGoalComparison } from "@/lib/goal-report";
+import { EventProperties } from "./event-properties";
 import { GoalPicker, type GoalPickerProps } from "./goal-picker";
 
 const dimensions = [
   { key: "sources", label: "Source" },
+  { key: "channels", label: "Channel" },
   { key: "campaigns", label: "Campaign" },
   { key: "entryPages", label: "Entry page" },
 ] as const;
@@ -26,27 +29,42 @@ function display(data: GoalMetrics, metric: keyof GoalMetrics) {
   return value.toLocaleString("en-US");
 }
 
-type Comparison = { current: GoalResult; previous: GoalResult };
+type Comparison = Awaited<ReturnType<typeof getGoalComparison>>;
 
 export function GoalsDashboard({
   comparison,
   ...picker
 }: GoalPickerProps & { comparison: Comparison | null }) {
+  const [showPrevious, setShowPrevious] = useState(false);
+  const report = showPrevious ? comparison?.previous : comparison?.current;
+
   return (
     <>
       <GoalPicker
         key={`${picker.goal?.type}:${picker.goal?.value}`}
         {...picker}
       />
-      {comparison ? (
+      {comparison && report ? (
         <>
           <GoalSummary {...comparison} />
-          <GoalBreakdown {...comparison} />
+          <GoalBreakdown
+            report={report}
+            showPrevious={showPrevious}
+            onPeriodChange={setShowPrevious}
+          />
+          {picker.goal?.type === "event" && (
+            <EventProperties
+              current={comparison.current.properties}
+              previous={comparison.previous.properties}
+              completions={report.summary.completions}
+              showPrevious={showPrevious}
+            />
+          )}
         </>
       ) : (
         <p className="text-center text-sm text-gray-500 dark:text-gray-400">
-          Preview a goal to see which sources, campaigns and entry pages led to
-          conversions.
+          Preview a goal to compare conversions by channel, source, campaign and
+          entry page.
         </p>
       )}
     </>
@@ -91,12 +109,19 @@ function GoalSummary({ current, previous }: Comparison) {
   );
 }
 
-function GoalBreakdown({ current, previous }: Comparison) {
+function GoalBreakdown({
+  report,
+  showPrevious,
+  onPeriodChange,
+}: {
+  report: GoalResult;
+  showPrevious: boolean;
+  onPeriodChange: (previous: boolean) => void;
+}) {
   const [dimension, setDimension] = useState<(typeof dimensions)[number]>(
     dimensions[0],
   );
-  const [showPrevious, setShowPrevious] = useState(false);
-  const rows = (showPrevious ? previous : current)[dimension.key];
+  const rows = report[dimension.key];
 
   return (
     <Card className="overflow-hidden">
@@ -118,7 +143,7 @@ function GoalBreakdown({ current, previous }: Comparison) {
           <input
             type="checkbox"
             checked={showPrevious}
-            onChange={(event) => setShowPrevious(event.target.checked)}
+            onChange={(event) => onPeriodChange(event.target.checked)}
           />
           Show previous period
         </label>
@@ -171,8 +196,9 @@ function GoalBreakdown({ current, previous }: Comparison) {
         </p>
       )}
       <p className="border-t border-gray-100 px-5 py-3 text-xs text-gray-500 dark:border-gray-800 dark:text-gray-400">
-        Attribution uses the first event of the session. Source uses UTM source,
-        then external referrer, then Direct / unknown.
+        Attribution uses the first event of the session. A recognized UTM medium
+        determines the channel first, followed by the UTM source or external
+        referrer.
       </p>
     </Card>
   );

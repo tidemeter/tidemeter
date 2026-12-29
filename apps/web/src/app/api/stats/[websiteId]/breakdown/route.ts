@@ -1,31 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAnalyticsRepository } from "@/lib/analytics";
 import { requireWebsiteAccess } from "@/lib/auth";
-import { parseDateRange, parseFilters } from "@/lib/utils/date";
-import type { BreakdownProperty } from "@tidemeter/analytics";
-
-const VALID_PROPERTIES = new Set<BreakdownProperty>([
-  "url_path",
-  "referrer_domain",
-  "country",
-  "region",
-  "city",
-  "browser",
-  "browser_version",
-  "os",
-  "os_version",
-  "device_type",
-  "screen_size",
-  "utm_source",
-  "utm_medium",
-  "utm_campaign",
-  "utm_content",
-  "utm_term",
-  "entry_page",
-  "exit_page",
-  "hostname",
-  "page_title",
-]);
+import {
+  isBreakdownProperty,
+  parseDateRange,
+  parseFilters,
+} from "@/lib/utils/date";
 
 export async function GET(
   request: NextRequest,
@@ -41,13 +21,13 @@ export async function GET(
   const searchParams = request.nextUrl.searchParams;
   const dateRange = parseDateRange(searchParams);
   const filters = parseFilters(searchParams);
-  const property = searchParams.get("property") as BreakdownProperty;
+  const property = searchParams.get("property");
   const limit = Math.min(
     100,
     Math.max(1, parseInt(searchParams.get("limit") || "10", 10)),
   );
 
-  if (!property || !VALID_PROPERTIES.has(property)) {
+  if (!isBreakdownProperty(property)) {
     return NextResponse.json(
       { error: "Missing property parameter" },
       { status: 400 },
@@ -57,7 +37,7 @@ export async function GET(
   try {
     const repo = await getAnalyticsRepository();
     const result = await repo.getBreakdown(
-      { websiteId, dateRange, filters },
+      { websiteId, domain: auth.domain, dateRange, filters },
       property,
       limit,
     );

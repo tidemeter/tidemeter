@@ -3,7 +3,11 @@ import type {
   GoalQuery,
   StatsQuery,
 } from "@tidemeter/analytics";
+import { getPayload } from "payload";
+import config from "@payload-config";
+import { isDemoMode } from "./demo";
 import { goalSchema } from "./goal";
+import { privacyRules } from "./ingestion/privacy";
 import { getPreviousPeriod } from "./utils/date";
 
 export async function getGoalOptions(
@@ -21,16 +25,41 @@ export async function getGoalOptions(
   };
 }
 
+// Both callers have authorized this website. Read only the hidden property
+// setting on the server so a removed key stays hidden even in older reports.
+async function allowedGoalProperties({ websiteId, goal }: GoalQuery) {
+  if (goal.type !== "event") return [];
+  if (isDemoMode()) return ["plan"];
+
+  const payload = await getPayload({ config });
+  const website = await payload.findByID({
+    collection: "websites",
+    id: websiteId,
+    depth: 0,
+    overrideAccess: true,
+    showHiddenFields: true,
+    select: { allowedEventProperties: true },
+  });
+  return privacyRules(website).properties;
+}
+
 export async function getGoalComparison(
   repo: AnalyticsRepository,
   query: GoalQuery,
 ) {
+  const allowed = await allowedGoalProperties(query);
+
+  async function report(period: GoalQuery) {
+    const [result, properties] = await Promise.all([
+      repo.getGoalReport(period),
+      allowed.length ? repo.getGoalProperties(period, allowed) : [],
+    ]);
+    return { ...result, properties };
+  }
+
   const [current, previous] = await Promise.all([
-    repo.getGoalReport(query),
-    repo.getGoalReport({
-      ...query,
-      dateRange: getPreviousPeriod(query.dateRange),
-    }),
+    report(query),
+    report({ ...query, dateRange: getPreviousPeriod(query.dateRange) }),
   ]);
   return { current, previous };
 }

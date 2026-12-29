@@ -21,7 +21,12 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 
   try {
     const repo = await getAnalyticsRepository();
-    const stats = await repo.getStats({ websiteId, dateRange, filters });
+    const stats = await repo.getStats({
+      websiteId,
+      domain: auth.domain,
+      dateRange,
+      filters,
+    });
 
     return NextResponse.json(stats, {
       headers: { "Cache-Control": "private, max-age=60" },

@@ -8,7 +8,11 @@
 import { randomBytes } from "node:crypto";
 import { UAParser } from "ua-parser-js";
 import type { Payload } from "payload";
-import { hasAnalyticsData, seedAnalyticsData } from "@tidemeter/analytics";
+import {
+  backfillDemoSignupPlans,
+  hasAnalyticsData,
+  seedAnalyticsData,
+} from "@tidemeter/analytics";
 import { generatePublicId } from "@/payload/collections/websites";
 import {
   DEMO_DOMAIN,
@@ -52,6 +56,7 @@ const REFERRERS = [
   "www.google.com",
   "twitter.com",
   "t.co",
+  "chatgpt.com",
   "github.com",
   "news.ycombinator.com",
   "www.reddit.com",
@@ -117,6 +122,8 @@ const UTM_CAMPAIGNS = [
     term: "release",
   },
 ];
+
+const SIGNUP_PLANS = ["pro", "free", "team"];
 
 const GEO_LOCATIONS = [
   { country: "US", region: "California", city: "San Francisco" },
@@ -394,7 +401,7 @@ export async function seedDemoData(payload: Payload): Promise<void> {
   // Insert sample analytics directly via SQL.
   const existing = await hasAnalyticsData(dbUrl, String(websiteId));
   if (existing) {
-    console.log(`[seed-demo] Analytics data already exists, skipping`);
+    await backfillDemoSignupPlans(dbUrl, String(websiteId));
     return;
   }
 
@@ -490,6 +497,10 @@ export function generateSampleTraffic(websiteId: string) {
           session_id: sessionId,
           timestamp: new Date(start.getTime() + p * stepDuration),
           event_name: step.eventName ?? "pageview",
+          custom_data:
+            step.eventName === "signup"
+              ? { plan: SIGNUP_PLANS[i % SIGNUP_PLANS.length] }
+              : null,
           url_path: step.path,
           page_title: step.title,
           hostname: DEMO_DOMAIN,

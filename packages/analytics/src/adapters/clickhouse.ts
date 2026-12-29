@@ -10,7 +10,6 @@ import type {
   TimeInterval,
   BreakdownResult,
   BreakdownProperty,
-  BreakdownItem,
   DateRange,
   VisitorSummary,
   VisitorListResult,
@@ -22,12 +21,19 @@ import type {
   FunnelQuery,
   FunnelResult,
   GoalQuery,
+  GoalProperty,
   GoalOptions,
   GoalResult,
   RetentionQuery,
   RetentionResult,
 } from "../types.js";
+import { buildBreakdown, type BreakdownRow } from "../breakdown.ts";
+import { channelRules } from "../channels.ts";
 import { buildFunnelResult } from "../funnel.ts";
+import {
+  buildGoalProperties,
+  type GoalPropertyRow,
+} from "../goal-properties.ts";
 import {
   buildGoalOptions,
   buildGoalResult,
@@ -64,6 +70,26 @@ function rangeParams(websiteId: string, dateRange: DateRange) {
 // at the exact millisecond so adjacent reporting periods cannot overlap.
 const eventRange = `e.timestamp BETWEEN {from:DateTime} AND {to:DateTime}
   AND toInt64(e.timestamp) * 1000 + e.millisecond BETWEEN {fromMillis:Int64} AND {toMillis:Int64}`;
+
+const sessionSource = `multiIf(
+  utm_source != '', utm_source,
+  referrer_domain != '' AND lower(referrer_domain) != {domain:String}
+    AND NOT endsWith(lower(referrer_domain), concat('.', {domain:String})),
+  referrer_domain, '')`;
+
+const channelCases = channelRules.map(([field, label, patterns]) => {
+  const value = field === "medium" ? "utm_medium" : sessionSource;
+  // Compile each fixed list into one RE2 match instead of testing every
+  // domain against every session. Only the two LIKE wildcards are special.
+  const pattern = patterns
+    .join("|")
+    .replaceAll(".", "[.]")
+    .replaceAll("%", ".*")
+    .replaceAll("_", ".");
+  return `WHEN match(lower(trim(${value})), '^(${pattern})$') THEN '${label}'`;
+});
+const channel = `CASE ${channelCases.join("\n  ")}
+  WHEN ${sessionSource} != '' THEN 'Referral' ELSE 'Direct / unknown' END`;
 
 // All copies of a link agree even before ReplacingMergeTree merges them.
 // Exclude shared daily IDs before comparing accounts or filtering events.
@@ -200,6 +226,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     const sessionColumns: Record<string, string> = {
       entry_page: "entry_page",
       exit_page: "exit_page",
+      channel,
     };
 
     const columns = table === "sessions" ? sessionColumns : eventColumns;
@@ -317,24 +344,25 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
   }
 
   private reportScope(
-    { websiteId, dateRange, filters }: StatsQuery,
+    { websiteId, dateRange, filters, domain }: StatsQuery,
     goalFilter = "",
   ) {
     const events = this.buildFilterClause(filters);
     const sessions = this.buildFilterClause(filters, "sessions");
     const pageviewFilter = `e.event_name = 'pageview' AND ${eventRange} ${events.clause}`;
 
-    // Only entry and exit filters need the full session on pageview reports.
+    // Apply session filters to the full visit, including the entry event.
     const sessionFilter = sessions.clause
       ? `AND e.session_id IN (SELECT id FROM (${sessionQuery()}) WHERE 1 ${sessions.clause})`
       : "";
     return {
       pageviews: `SELECT * FROM page_events AS e
         WHERE e.website_id = {websiteId:UUID} AND ${pageviewFilter} ${sessionFilter}`,
-      visits: `${sessionQuery({ pageviewFilter, goalFilter })}
-        HAVING matching_views > 0 ${sessions.clause}`,
+      visits: `SELECT * FROM (${sessionQuery({ pageviewFilter, goalFilter })})
+        WHERE matching_views > 0 ${sessions.clause}`,
       params: {
         ...rangeParams(websiteId, dateRange),
+        domain: domain?.trim().toLowerCase() ?? "",
         ...events.params,
         ...sessions.params,
       },
@@ -431,15 +459,19 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     limit = 10,
   ): Promise<BreakdownResult> {
     const scope = this.reportScope(query);
-    const bySession = property === "entry_page" || property === "exit_page";
+    const bySession =
+      property === "entry_page" ||
+      property === "exit_page" ||
+      property === "channel";
+    const column = property === "channel" ? channel : property;
     const result = await this.client.query({
       query: `
         SELECT
-          ${property} as value,
+          ${column} as value,
           uniq(visitor_id) as visitors,
-          count() as pageviews
+          ${property === "channel" ? "sum(matching_views)" : "count()"} as pageviews
         FROM (${bySession ? scope.visits : scope.pageviews})
-        WHERE ${property} != ''
+        WHERE value != ''
         GROUP BY value
         ORDER BY visitors DESC
         LIMIT {limit:UInt32}
@@ -448,29 +480,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
       format: "JSONEachRow",
     });
 
-    const rows = await result.json<{
-      value: string;
-      visitors: string;
-      pageviews: string;
-    }>();
-    const totalVisitors = rows.reduce(
-      (sum, row) => sum + Number(row.visitors),
-      0,
-    );
-
-    return {
-      property,
-      total: totalVisitors,
-      data: rows.map(
-        (row): BreakdownItem => ({
-          value: row.value,
-          visitors: Number(row.visitors),
-          pageviews: Number(row.pageviews),
-          percentage:
-            totalVisitors > 0 ? Number(row.visitors) / totalVisitors : 0,
-        }),
-      ),
-    };
+    return buildBreakdown(property, await result.json<BreakdownRow>());
   }
 
   async getGoalOptions({
@@ -508,11 +518,8 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
         FROM (${scope.visits})
         ARRAY JOIN [
           ('summary', ''),
-          ('sources', multiIf(
-            utm_source != '', utm_source,
-            referrer_domain != '' AND lower(referrer_domain) != {domain:String}
-              AND NOT endsWith(lower(referrer_domain), concat('.', {domain:String})),
-            referrer_domain, 'Direct / unknown')),
+          ('sources', coalesce(nullIf(${sessionSource}, ''), 'Direct / unknown')),
+          ('channels', ${channel}),
           ('campaigns', if(utm_campaign = '', 'No campaign', utm_campaign)),
           ('entryPages', if(entry_page = '', 'Unknown', entry_page))
         ] AS breakdown
@@ -523,11 +530,41 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
       query_params: {
         ...scope.params,
         goal: query.goal.value,
-        domain: query.domain.trim().toLowerCase(),
       },
       format: "JSONEachRow",
     });
     return buildGoalResult(await result.json<GoalRow>());
+  }
+
+  async getGoalProperties(
+    query: GoalQuery,
+    allowed: string[],
+  ): Promise<GoalProperty[]> {
+    if (query.goal.type !== "event" || !allowed.length) return [];
+
+    const scope = this.reportScope(query);
+    const result = await this.client.query({
+      query: `
+        SELECT property.1 AS name,
+          if(JSONType(property.2) = 'String', JSONExtractString(property.2), property.2) AS value,
+          count() AS completions, sum(count()) OVER (PARTITION BY name) AS total
+        FROM page_events AS e
+        ARRAY JOIN JSONExtractKeysAndValuesRaw(e.custom_data) AS property
+        WHERE e.website_id = {websiteId:UUID} AND ${eventRange}
+          AND e.event_name = {goal:String}
+          AND (e.session_id, e.visitor_id) IN (
+            SELECT id, visitor_id FROM (${scope.visits})
+          )
+          AND has({allowed:Array(String)}, property.1)
+          AND JSONType(property.2) IN ('String', 'Int64', 'UInt64', 'Float64', 'Bool')
+        GROUP BY name, value
+        ORDER BY name, completions DESC, value
+        LIMIT 10 BY name
+      `,
+      query_params: { ...scope.params, goal: query.goal.value, allowed },
+      format: "JSONEachRow",
+    });
+    return buildGoalProperties(await result.json<GoalPropertyRow>());
   }
 
   async getActiveVisitors(websiteId: string, minutes = 5): Promise<number> {

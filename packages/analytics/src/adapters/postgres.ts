@@ -2,6 +2,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import postgres from "postgres";
 import {
+  type SQL,
   eq,
   and,
   gte,
@@ -30,7 +31,6 @@ import type {
   TimeInterval,
   BreakdownResult,
   BreakdownProperty,
-  BreakdownItem,
   DateRange,
   VisitorListResult,
   VisitorSummary,
@@ -42,12 +42,19 @@ import type {
   FunnelQuery,
   FunnelResult,
   GoalQuery,
+  GoalProperty,
   GoalOptions,
   GoalResult,
   RetentionQuery,
   RetentionResult,
 } from "../types.js";
+import { buildBreakdown } from "../breakdown.ts";
+import { channelRules } from "../channels.ts";
 import { buildFunnelResult } from "../funnel.ts";
+import {
+  buildGoalProperties,
+  type GoalPropertyRow,
+} from "../goal-properties.ts";
 import {
   buildGoalOptions,
   buildGoalResult,
@@ -157,19 +164,39 @@ const eventColumns = {
   page_title: pageEvents.pageTitle,
   hostname: pageEvents.hostname,
 };
-const sessionColumns = {
-  entry_page: sessions.entryPage,
-  exit_page: sessions.exitPage,
-};
+
+function sessionSource(domain: string) {
+  const site = domain.trim().toLowerCase();
+  return sql<string>`CASE
+    WHEN utm_source <> '' THEN utm_source
+    WHEN referrer_domain <> '' AND lower(referrer_domain) <> ${site}
+      AND lower(referrer_domain) NOT LIKE ${`%.${escapeLike(site)}`}
+    THEN referrer_domain
+    ELSE '' END`;
+}
+
+function sessionColumns(domain = "") {
+  const source = sessionSource(domain);
+  const rules = channelRules.map(([field, label, patterns]) => {
+    const value = field === "medium" ? sessions.utmMedium : source;
+    return sql`WHEN lower(trim(${value})) LIKE ANY (${sql.param(patterns)}::text[]) THEN ${label}`;
+  });
+  return {
+    entry_page: sessions.entryPage,
+    exit_page: sessions.exitPage,
+    channel: sql<string>`CASE ${sql.join(rules, sql` `)}
+      WHEN ${source} <> '' THEN 'Referral' ELSE 'Direct / unknown' END`,
+  };
+}
 
 function filtersFor(
-  columns: Record<string, PgColumn>,
+  columns: Record<string, PgColumn | SQL>,
   filters: StatsFilter[] = [],
 ) {
   return filters
     .filter((f) => Object.hasOwn(columns, f.property))
     .map(({ property, operator, value }) => {
-      const column = columns[property];
+      const column = sql`${columns[property]}`;
       switch (operator) {
         case "neq":
           return ne(column, value);
@@ -230,21 +257,32 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
   }
 
   private pageviewWhere(query: StatsQuery) {
-    const { websiteId, filters } = query;
-    const sessionFilters = filtersFor(sessionColumns, filters);
+    const { websiteId, dateRange, filters } = query;
+    const sessionFilters = filtersFor(sessionColumns(query.domain), filters);
+    // Include visits that began just before the range, up to one session block.
+    // DISTINCT keeps Postgres from reclassifying the full set for each pageview
+    // when table statistics are stale (e.g. just after a bulk import).
+    const sessionIds = sessionFilters.length
+      ? this.db
+          .selectDistinct({ id: sessions.id })
+          .from(sessions)
+          .where(
+            and(
+              eq(sessions.websiteId, websiteId),
+              gte(
+                sessions.startedAt,
+                new Date(dateRange.from.getTime() - 30 * 60_000),
+              ),
+              lte(sessions.startedAt, dateRange.to),
+              ...sessionFilters,
+            ),
+          )
+      : null;
     return and(
       this.eventRange(query),
       eq(pageEvents.eventName, "pageview"),
       ...filtersFor(eventColumns, filters),
-      sessionFilters.length
-        ? inArray(
-            pageEvents.sessionId,
-            this.db
-              .select({ id: sessions.id })
-              .from(sessions)
-              .where(and(eq(sessions.websiteId, websiteId), ...sessionFilters)),
-          )
-        : undefined,
+      sessionIds ? inArray(pageEvents.sessionId, sessionIds) : undefined,
     );
   }
 
@@ -384,7 +422,11 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     property: BreakdownProperty,
     limit = 10,
   ): Promise<BreakdownResult> {
-    if (property === "entry_page" || property === "exit_page") {
+    if (
+      property === "entry_page" ||
+      property === "exit_page" ||
+      property === "channel"
+    ) {
       return this.getSessionBreakdown(query, property, limit);
     }
 
@@ -401,64 +443,37 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
       .orderBy(desc(countDistinct(pageEvents.visitorId)))
       .limit(limit);
 
-    const totalVisitors = result.reduce(
-      (sum, row) => sum + Number(row.visitors),
-      0,
-    );
-
-    return {
-      property,
-      total: totalVisitors,
-      data: result.map(
-        (row): BreakdownItem => ({
-          value: String(row.value),
-          visitors: Number(row.visitors),
-          pageviews: Number(row.pageviews),
-          percentage:
-            totalVisitors > 0 ? Number(row.visitors) / totalVisitors : 0,
-        }),
-      ),
-    };
+    return buildBreakdown(property, result);
   }
 
   private async getSessionBreakdown(
     query: StatsQuery,
-    property: "entry_page" | "exit_page",
+    property: "entry_page" | "exit_page" | "channel",
     limit: number,
   ): Promise<BreakdownResult> {
-    const column = sessionColumns[property];
+    const column = sql<string>`${sessionColumns(query.domain)[property]}`;
     const matches = this.matchingVisits(query);
     const result = await this.db
       .select({
         value: column,
         visitors: countDistinct(sessions.visitorId),
-        sessionCount: count(),
+        pageviews:
+          property === "channel" ? sql<string>`sum(${matches.views})` : count(),
       })
       .from(sessions)
       .innerJoin(matches, eq(sessions.id, matches.sessionId))
-      .where(and(eq(sessions.websiteId, query.websiteId), ne(column, "")))
-      .groupBy(column)
+      .where(
+        and(
+          eq(sessions.websiteId, query.websiteId),
+          property === "channel" ? undefined : ne(column, ""),
+        ),
+      )
+      // Reuse the selected expression, including its bound channel parameters.
+      .groupBy(sql`1`)
       .orderBy(desc(countDistinct(sessions.visitorId)))
       .limit(limit);
 
-    const totalVisitors = result.reduce(
-      (sum, row) => sum + Number(row.visitors),
-      0,
-    );
-
-    return {
-      property,
-      total: totalVisitors,
-      data: result.map(
-        (row): BreakdownItem => ({
-          value: String(row.value),
-          visitors: Number(row.visitors),
-          pageviews: Number(row.sessionCount),
-          percentage:
-            totalVisitors > 0 ? Number(row.visitors) / totalVisitors : 0,
-        }),
-      ),
-    };
+    return buildBreakdown(property, result);
   }
 
   async getGoalOptions(query: StatsQuery): Promise<GoalOptions> {
@@ -480,13 +495,8 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
   }
 
   async getGoalReport(query: GoalQuery): Promise<GoalResult> {
-    const { goal, filters } = query;
-    const domain = query.domain.trim().toLowerCase();
-    const pageview = and(
-      eq(pageEvents.eventName, "pageview"),
-      ...filtersFor(eventColumns, filters),
-    );
-    const sessionFilter = and(...filtersFor(sessionColumns, filters));
+    const { goal } = query;
+    const columns = sessionColumns(query.domain);
     const match =
       goal.type === "event"
         ? eq(pageEvents.eventName, goal.value)
@@ -503,7 +513,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         FROM ${pageEvents}
         WHERE ${this.eventRange(query)}
         GROUP BY session_id, visitor_id
-        HAVING bool_or(${pageview})
+        HAVING bool_or(${this.pageviewWhere(query)})
       ), ranked AS (
         SELECT dimension, value, count(*) AS sessions,
           count(*) FILTER (WHERE hits > 0) AS converted, sum(hits) AS completions,
@@ -516,22 +526,53 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
           AND sessions.visitor_id = visits.visitor_id
         CROSS JOIN LATERAL (VALUES
           ('summary', ''),
-          ('sources', CASE
-            WHEN utm_source <> '' THEN utm_source
-            WHEN referrer_domain <> '' AND lower(referrer_domain) <> ${domain}
-              AND lower(referrer_domain) NOT LIKE ${`%.${escapeLike(domain)}`}
-            THEN referrer_domain
-            ELSE 'Direct / unknown' END),
+          ('sources', coalesce(nullif(${sessionSource(query.domain)}, ''), 'Direct / unknown')),
+          ('channels', ${columns.channel}),
           ('campaigns', coalesce(nullif(utm_campaign, ''), 'No campaign')),
           ('entryPages', coalesce(nullif(entry_page, ''), 'Unknown'))
         ) AS breakdown(dimension, value)
-        WHERE ${sessionFilter ?? sql`true`}
         GROUP BY dimension, value
       )
       SELECT dimension, value, sessions, converted, completions
       FROM ranked WHERE position <= 10 ORDER BY dimension, position
     `);
     return buildGoalResult(rows);
+  }
+
+  async getGoalProperties(
+    query: GoalQuery,
+    allowed: string[],
+  ): Promise<GoalProperty[]> {
+    if (query.goal.type !== "event" || !allowed.length) return [];
+
+    // Test membership rather than joining to each pageview, which would
+    // multiply completions when a visit has several qualifying pageviews.
+    const rows = await this.db.execute<GoalPropertyRow>(sql`
+      WITH counts AS (
+        SELECT name, raw #>> '{}' AS value, count(*) AS completions
+        FROM ${pageEvents}
+        CROSS JOIN LATERAL jsonb_each(
+          CASE WHEN jsonb_typeof(custom_data) = 'object' THEN custom_data END
+        ) AS property(name, raw)
+        WHERE ${this.eventRange(query)} AND event_name = ${query.goal.value}
+          AND (session_id, visitor_id) IN (
+            SELECT session_id, visitor_id FROM ${pageEvents}
+            WHERE ${this.pageviewWhere(query)}
+          )
+          AND name IN ${allowed}
+          AND jsonb_typeof(raw) IN ('string', 'number', 'boolean')
+        GROUP BY name, value
+      ), ranked AS (
+        SELECT *, sum(completions) OVER (PARTITION BY name) AS total,
+          row_number() OVER (
+            PARTITION BY name ORDER BY completions DESC, value COLLATE "C"
+          ) AS position
+        FROM counts
+      )
+      SELECT name, value, completions, total FROM ranked
+      WHERE position <= 10 ORDER BY name COLLATE "C", position
+    `);
+    return buildGoalProperties(rows);
   }
 
   async getActiveVisitors(websiteId: string, minutes = 5): Promise<number> {

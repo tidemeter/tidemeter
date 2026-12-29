@@ -1,4 +1,8 @@
-import type { TimeInterval, StatsFilter } from "@tidemeter/analytics";
+import type {
+  BreakdownProperty,
+  StatsFilter,
+  TimeInterval,
+} from "@tidemeter/analytics";
 
 export interface DateRange {
   from: Date;
@@ -45,8 +49,9 @@ export function parseDateRange(searchParams: URLSearchParams): DateRange {
 }
 
 const VALID_FILTER_OPERATORS = new Set(["eq", "neq", "contains"]);
-const VALID_FILTER_PROPERTIES = new Set([
+const BREAKDOWN_PROPERTIES: ReadonlySet<string> = new Set([
   "url_path",
+  "channel",
   "referrer_domain",
   "country",
   "region",
@@ -66,7 +71,13 @@ const VALID_FILTER_PROPERTIES = new Set([
   "exit_page",
   "hostname",
   "page_title",
-]);
+] satisfies BreakdownProperty[]);
+
+export function isBreakdownProperty(
+  value: unknown,
+): value is BreakdownProperty {
+  return typeof value === "string" && BREAKDOWN_PROPERTIES.has(value);
+}
 
 export function parseFilters(searchParams: URLSearchParams): StatsFilter[] {
   const filters: StatsFilter[] = [];
@@ -78,10 +89,9 @@ export function parseFilters(searchParams: URLSearchParams): StatsFilter[] {
     if (!Array.isArray(parsed)) return filters;
     for (const f of parsed) {
       if (
-        typeof f.property === "string" &&
+        isBreakdownProperty(f?.property) &&
         typeof f.operator === "string" &&
         typeof f.value === "string" &&
-        VALID_FILTER_PROPERTIES.has(f.property) &&
         VALID_FILTER_OPERATORS.has(f.operator)
       ) {
         filters.push({

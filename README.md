@@ -22,8 +22,8 @@ The [demo](https://demo.tidemeter.com) opens **Demo Website** without signing in
 
 ## Features
 
-- Check the live visitor count and compare **website traffic** by page, referrer, device, or UTM campaign.
-- Measure **goal conversions** by source, campaign and entry page using an existing event or success page.
+- Check the live visitor count and compare **website traffic** by channel, page, referrer, device or any of the five UTM tags.
+- Measure **goal conversions** by channel, source, campaign and entry page using an existing event or success page.
 - Build **conversion funnels** from pageviews and custom events to find where people leave a signup or checkout flow.
 - Follow **user journeys** one session at a time or measure retention for identified accounts by day, week, or month.
 - Manage **multiple websites** with your team. Share a read-only dashboard with clients who don't have an account.
@@ -109,7 +109,7 @@ The tracker records pageviews automatically, including route changes in single-p
 window.tidemeter?.track("signup", { plan: "pro" });
 ```
 
-In [**Goals**](https://tidemeter.com/docs/dashboard#goals), choose the `signup` event to see which campaigns led to signups in the same session. You can also use an exact page path such as `/welcome` if it only appears after signup.
+In [**Goals**](https://tidemeter.com/docs/dashboard#goals), choose `signup` to compare conversion rates by channel. Filter by a channel to see how many signups included each `plan` value. You can also use an exact page path such as `/welcome` as a goal if it only appears after signup.
 
 In **Funnels**, add the page paths `/pricing` and `/signup`, then the event `signup`. Overall conversion is the share of visitors who viewed `/pricing` and then completed both remaining steps in order. Only pageviews count toward URL steps.
 

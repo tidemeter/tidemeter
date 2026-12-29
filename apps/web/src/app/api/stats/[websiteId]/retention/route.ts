@@ -39,6 +39,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     const repo = await getAnalyticsRepository();
     const result = await repo.getRetention({
       websiteId,
+      domain: auth.domain,
       dateRange,
       granularity,
       filters,

@@ -136,6 +136,101 @@ const databases = [
 
 for (const { type, url } of databases) {
   it.skipIf(!url)(
+    `${type} attributes traffic, goals and event properties to the entry channel`,
+    async () => {
+      const repo = await createAnalyticsRepository(
+        type === "postgresql" ? { type, url } : { type, clickhouseUrl: url },
+      );
+      const websiteId = randomUUID();
+      const query = {
+        websiteId,
+        domain: "Example.com",
+        dateRange,
+        goal: { type: "event" as const, value: "signup" },
+      };
+      const entries = [
+        {
+          utmSource: "instagram",
+          utmMedium: "Paid_Social",
+          utmContent: "video",
+          utmTerm: "shoes",
+        },
+        { utmMedium: "EMAIL", referrerDomain: "google.com" },
+        { utmSource: "twitter", referrerDomain: "bing.com" },
+        { referrerDomain: "www.google.co.uk" },
+        { referrerDomain: "gemini.google.com" },
+        { referrerDomain: "notchatgpt.com" },
+        { referrerDomain: "app.example.com" },
+      ];
+      try {
+        await repo.insertEvents(
+          entries.flatMap((entry, i) => {
+            const visit = {
+              websiteId,
+              sessionId: randomUUID(),
+              visitorId: String(i),
+            };
+            return [
+              event(0, "/", { ...visit, ...entry }),
+              event(1, "/pricing", { ...visit, utmMedium: "social" }),
+              event(2, "/signup", {
+                ...visit,
+                eventName: "signup",
+                customData: { plan: String(i) },
+              }),
+            ];
+          }),
+        );
+        const channels = [
+          "AI referrals",
+          "Direct / unknown",
+          "Email",
+          "Paid",
+          "Referral",
+          "Search",
+          "Social",
+        ];
+        const traffic = await repo.getBreakdown(query, "channel");
+        expect(traffic.data.map((row) => row.value).sort()).toEqual(channels);
+        for (const row of traffic.data) {
+          expect(row).toMatchObject({ visitors: 1, pageviews: 2 });
+        }
+        const report = await repo.getGoalReport(query);
+        expect(report.channels.map((row) => row.value)).toEqual(channels);
+        const paid = {
+          ...query,
+          dateRange: { from: new Date(start + 500), to: dateRange.to },
+          filters: [
+            { property: "channel", operator: "eq" as const, value: "Paid" },
+          ],
+        };
+        expect(await repo.getStats(paid)).toMatchObject({
+          sessions: 1,
+          pageviews: 1,
+        });
+        expect((await repo.getTimeSeries(paid, "hour")).data).toMatchObject([
+          { pageviews: 1 },
+        ]);
+        expect((await repo.getGoalReport(paid)).channels).toMatchObject([
+          { value: "Paid", sessions: 1, completions: 1 },
+        ]);
+        expect(await repo.getGoalProperties(paid, ["plan"])).toEqual([
+          { name: "plan", total: 1, values: [{ value: "0", completions: 1 }] },
+        ]);
+        for (const [property, value] of [
+          ["utm_content", "video"],
+          ["utm_term", "shoes"],
+        ] as const) {
+          const result = await repo.getBreakdown(query, property);
+          expect(result.data).toMatchObject([{ value, visitors: 1 }]);
+        }
+      } finally {
+        await repo.close();
+      }
+    },
+  );
+
+  it.skipIf(!url)(
     `${type} attributes goals to entry sessions and filters qualifying pageviews only`,
     async () => {
       const repo = await createAnalyticsRepository(
@@ -273,6 +368,89 @@ for (const { type, url } of databases) {
           conversionRate: null,
         });
         expect(excluded.sources).toEqual([]);
+      } finally {
+        await repo.close();
+      }
+    },
+  );
+
+  it.skipIf(!url)(
+    `${type} counts only allowed properties on goal events in eligible visits`,
+    async () => {
+      const repo = await createAnalyticsRepository(
+        type === "postgresql" ? { type, url } : { type, clickhouseUrl: url },
+      );
+      const site = { websiteId: randomUUID(), sessionId: randomUUID() };
+      const query = {
+        websiteId: site.websiteId,
+        domain: "example.com",
+        dateRange,
+        goal: { type: "event" as const, value: "signup" },
+        filters: [
+          { property: "url_path", operator: "eq" as const, value: "/" },
+        ],
+      };
+      const signup = { ...site, eventName: "signup" };
+      const free = { ...signup, customData: { plan: "free" } };
+      const otherVisit = { ...site, sessionId: randomUUID() };
+      const codes = Array.from({ length: 11 }, (_, i) => String(i));
+      try {
+        await repo.insertEvents([
+          event(0, "/", site),
+          event(1, "/", site),
+          event(2, "/done", {
+            ...signup,
+            customData: {
+              plan: "pro",
+              trial: false,
+              seats: 0,
+              private: "hidden",
+            },
+          }),
+          event(3, "/done", { ...signup, customData: { plan: "pro" } }),
+          event(4, "/done", free),
+          event(5, "/done", signup),
+          event(6, "/done", { ...free, eventName: "upgrade" }),
+          event(6.5, "/other", otherVisit),
+          event(7, "/done", { ...free, ...otherVisit }),
+          event(8, "/done", { ...free, visitorId: "another" }),
+          event(9, "/done", { ...free, websiteId: randomUUID() }),
+          event(9.5, "/done", {
+            ...signup,
+            // @ts-expect-error Old data may contain non-scalar values.
+            customData: { plan: { private: "hidden" }, trial: null },
+          }),
+          event(60.001, "/done", free),
+          ...codes.map((code, i) =>
+            event(10 + i, "/done", { ...signup, customData: { code } }),
+          ),
+        ]);
+        expect(
+          await repo.getGoalProperties(query, ["plan", "trial", "seats"]),
+        ).toEqual([
+          {
+            name: "plan",
+            total: 3,
+            values: [
+              { value: "pro", completions: 2 },
+              { value: "free", completions: 1 },
+            ],
+          },
+          { name: "seats", total: 1, values: [{ value: "0", completions: 1 }] },
+          {
+            name: "trial",
+            total: 1,
+            values: [{ value: "false", completions: 1 }],
+          },
+        ]);
+        const [code] = await repo.getGoalProperties(query, ["code"]);
+        expect(code.total).toBe(11);
+        expect(code.values.map((row) => row.value)).toEqual(
+          [...codes].sort().slice(0, 10),
+        );
+        expect(await repo.getGoalProperties(query, [])).toEqual([]);
+        const page = { ...query, goal: { type: "page" as const, value: "/" } };
+        expect(await repo.getGoalProperties(page, ["plan"])).toEqual([]);
       } finally {
         await repo.close();
       }
@@ -643,6 +821,57 @@ for (const { type, url } of databases) {
     },
   );
 }
+
+it.skipIf(!process.env.TEST_POSTGRES_URL)(
+  "applies channel filters consistently after a session record expires",
+  async () => {
+    const repo = await createAnalyticsRepository({
+      type: "postgresql",
+      url: process.env.TEST_POSTGRES_URL,
+    });
+    const websiteId = randomUUID();
+    const visit = { websiteId, sessionId: randomUUID() };
+    const query = {
+      websiteId,
+      dateRange,
+      domain: "example.com",
+      goal: { type: "event" as const, value: "signup" },
+    };
+    try {
+      await repo.insertEvents([
+        event(0, "/", visit),
+        event(1, "/pricing", visit),
+        event(2, "/pricing", {
+          ...visit,
+          eventName: "signup",
+          customData: { plan: "pro" },
+        }),
+      ]);
+      // The session expires by start time, leaving the last two events.
+      await repo.deleteAnalyticsBefore(websiteId, new Date(start + 500));
+      expect((await repo.getGoalReport(query)).summary).toMatchObject({
+        sessions: 1,
+        completions: 1,
+      });
+
+      const direct = {
+        ...query,
+        filters: [
+          {
+            property: "channel",
+            operator: "eq" as const,
+            value: "Direct / unknown",
+          },
+        ],
+      };
+      expect((await repo.getStats(direct)).sessions).toBe(0);
+      expect((await repo.getGoalReport(direct)).summary.sessions).toBe(0);
+      expect(await repo.getGoalProperties(direct, ["plan"])).toEqual([]);
+    } finally {
+      await repo.close();
+    }
+  },
+);
 
 it.skipIf(!process.env.TEST_POSTGRES_URL)(
   "writes a full retry buffer without exceeding PostgreSQL statement limits",

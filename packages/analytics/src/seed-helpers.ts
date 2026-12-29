@@ -26,6 +26,27 @@ export async function hasAnalyticsData(
   }
 }
 
+/** Give older demo signups a consistent sample plan per visitor, once. */
+export async function backfillDemoSignupPlans(
+  databaseUrl: string,
+  websiteId: string,
+) {
+  const sql = postgres(databaseUrl);
+  try {
+    await sql`
+      UPDATE analytics.page_events
+      SET custom_data = jsonb_build_object('plan', CASE abs(hashtext(visitor_id) % 3)
+        WHEN 0 THEN 'free'
+        WHEN 1 THEN 'pro'
+        ELSE 'team'
+      END)
+      WHERE website_id = ${websiteId} AND event_name = 'signup' AND custom_data IS NULL
+    `;
+  } finally {
+    await sql.end();
+  }
+}
+
 /** Move the sample history together so session lengths and return visits stay intact. */
 export async function refreshDemoDates(databaseUrl: string, websiteId: string) {
   const sql = postgres(databaseUrl, { max: 1 });

@@ -35,6 +35,7 @@ export function buildGoalResult(rows: GoalRow[]): GoalResult {
   const result: GoalResult = {
     summary: metrics(0, 0, 0),
     sources: [],
+    channels: [],
     campaigns: [],
     entryPages: [],
   };
@@ -50,6 +51,7 @@ export function buildGoalResult(rows: GoalRow[]): GoalResult {
 
   for (const breakdown of [
     result.sources,
+    result.channels,
     result.campaigns,
     result.entryPages,
   ]) {

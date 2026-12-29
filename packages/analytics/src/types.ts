@@ -71,6 +71,8 @@ export interface StatsFilter {
 
 export interface StatsQuery {
   websiteId: string;
+  /** Exclude the site's own referrals when classifying acquisition channels. */
+  domain?: string;
   dateRange: DateRange;
   filters?: StatsFilter[];
 }
@@ -107,6 +109,7 @@ export interface BreakdownItem {
 
 export type BreakdownProperty =
   | "url_path"
+  | "channel"
   | "referrer_domain"
   | "country"
   | "region"
@@ -166,8 +169,16 @@ export interface GoalBreakdownRow extends GoalMetrics {
 export interface GoalResult {
   summary: GoalMetrics;
   sources: GoalBreakdownRow[];
+  channels: GoalBreakdownRow[];
   campaigns: GoalBreakdownRow[];
   entryPages: GoalBreakdownRow[];
+}
+
+export interface GoalProperty {
+  name: string;
+  /** All completions with this property, including values outside the top ten. */
+  total: number;
+  values: { value: string; completions: number }[];
 }
 
 // ── Funnel Types ────────────────────────────────────────────────────
@@ -209,11 +220,8 @@ export interface FunnelResult {
 export type CohortGranularity = "day" | "week" | "month";
 
 /** Query input for cohort retention analysis */
-export interface RetentionQuery {
-  websiteId: string;
-  dateRange: DateRange;
+export interface RetentionQuery extends StatsQuery {
   granularity: CohortGranularity;
-  filters?: StatsFilter[];
 }
 
 /** A single cell in the retention grid */
@@ -344,6 +352,7 @@ export interface AnalyticsRepository {
   getActiveVisitors(websiteId: string, minutes?: number): Promise<number>;
   getGoalOptions(query: StatsQuery): Promise<GoalOptions>;
   getGoalReport(query: GoalQuery): Promise<GoalResult>;
+  getGoalProperties(query: GoalQuery, allowed: string[]): Promise<GoalProperty[]>;
 
   // User journey operations
   linkVisitorIdentity(

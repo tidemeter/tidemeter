@@ -24,7 +24,7 @@ export async function GET(
   try {
     const repo = await getAnalyticsRepository();
     const result = await repo.getTimeSeries(
-      { websiteId, dateRange, filters },
+      { websiteId, domain: auth.domain, dateRange, filters },
       interval,
     );
 

@@ -11,7 +11,9 @@ const payload = vi.hoisted(() => ({
   delete: vi.fn(),
 }));
 const refreshDemoDates = vi.hoisted(() => vi.fn());
+const backfillDemoSignupPlans = vi.hoisted(() => vi.fn());
 vi.mock("@tidemeter/analytics", () => ({
+  backfillDemoSignupPlans,
   refreshDemoDates,
   hasAnalyticsData: async () => true,
 }));
@@ -60,6 +62,10 @@ describe("public demo", () => {
     });
     await seedDemoData(payload as unknown as Payload);
     await seedDemoData(payload as unknown as Payload);
+    expect(backfillDemoSignupPlans).toHaveBeenCalledWith(
+      "postgres://demo",
+      String(site.id),
+    );
     expect(payload.update).toHaveBeenCalledOnce();
     expect(payload.update).toHaveBeenCalledWith({
       collection: "websites",
@@ -70,6 +76,28 @@ describe("public demo", () => {
       website: { primaryGoal },
       canEdit: false,
     });
+  });
+
+  it("includes plans on signups and campaign tags on landing pages", () => {
+    const { events } = generateSampleTraffic("23");
+    const signups = events.filter((event) => event.event_name === "signup");
+    expect(events[0]).toMatchObject({
+      utm_campaign: "launch",
+      utm_content: "video",
+      utm_term: "features",
+      custom_data: null,
+    });
+    expect(signups[0]).toMatchObject({
+      session_id: events[0].session_id,
+      utm_campaign: "",
+      custom_data: { plan: "pro" },
+    });
+    expect(new Set(signups.map((event) => event.custom_data?.plan))).toEqual(
+      new Set(["free", "pro", "team"]),
+    );
+    expect(
+      events.some((event) => event.referrer_domain === "chatgpt.com"),
+    ).toBe(true);
   });
 
   it("uses daily visitor IDs and links returning accounts across days", () => {

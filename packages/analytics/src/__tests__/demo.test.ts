@@ -2,12 +2,51 @@ import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { expect, it } from "vitest";
 import {
+  backfillDemoSignupPlans,
   hasAnalyticsData,
   refreshDemoDates,
   seedAnalyticsData,
 } from "../seed-helpers";
 
 const url = process.env.TEST_POSTGRES_URL;
+
+it.skipIf(!url)("only fills empty signup data on the demo site", async () => {
+  const sql = postgres(url!);
+  const site = randomUUID();
+  const other = randomUUID();
+  try {
+    const signup = {
+      website_id: site,
+      visitor_id: "visitor",
+      event_name: "signup",
+      custom_data: null,
+    };
+    await seedAnalyticsData(url!, {
+      websiteId: site,
+      events: [
+        { ...signup, session_id: "1" },
+        { ...signup, session_id: "2", custom_data: { plan: "custom" } },
+        { ...signup, session_id: "3", event_name: "pageview" },
+        { ...signup, session_id: "4", website_id: other },
+      ],
+      sessions: [],
+      identityLinks: [],
+    });
+    await backfillDemoSignupPlans(url!, site);
+    await backfillDemoSignupPlans(url!, site);
+    const rows = await sql`SELECT custom_data FROM analytics.page_events
+      WHERE website_id IN (${site}, ${other}) ORDER BY session_id`;
+    expect(rows.map((row) => row.custom_data)).toEqual([
+      { plan: expect.stringMatching(/^(free|pro|team)$/) },
+      { plan: "custom" },
+      null,
+      null,
+    ]);
+  } finally {
+    await sql`DELETE FROM analytics.page_events WHERE website_id IN (${site}, ${other})`;
+    await sql.end();
+  }
+});
 
 it.skipIf(!url)("rolls back sample events if a later batch fails", async () => {
   const websiteId = randomUUID();

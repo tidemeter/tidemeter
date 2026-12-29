@@ -36,10 +36,13 @@ const BREAKDOWN_PROPERTIES: BreakdownProperty[] = [
   "url_path",
   "entry_page",
   "exit_page",
+  "channel",
   "referrer_domain",
   "utm_source",
   "utm_medium",
   "utm_campaign",
+  "utm_content",
+  "utm_term",
   "country",
   "region",
   "city",
@@ -77,7 +80,7 @@ export default async function WebsiteAnalyticsPage({
     new URLSearchParams({ filters: sp.filters ?? "" }),
   );
   const repo = await getAnalyticsRepository();
-  const query = { websiteId, dateRange, filters };
+  const query = { websiteId, domain: website.domain, dateRange, filters };
   const [activeVisitors, report] = await Promise.all([
     isDemoMode() ? null : repo.getActiveVisitors(websiteId),
     sp.view === "goals"

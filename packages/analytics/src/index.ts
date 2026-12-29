@@ -18,6 +18,7 @@ export type {
   GoalMetrics,
   GoalBreakdownRow,
   GoalResult,
+  GoalProperty,
   VisitorSummary,
   VisitorListResult,
   VisitorSession,
@@ -43,6 +44,7 @@ export {
 } from "./migrate-clickhouse.js";
 export {
   seedAnalyticsData,
+  backfillDemoSignupPlans,
   hasAnalyticsData,
   refreshDemoDates,
   type SeedAnalyticsInput,
