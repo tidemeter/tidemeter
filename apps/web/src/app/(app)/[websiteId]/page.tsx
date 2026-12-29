@@ -1,14 +1,35 @@
 import { notFound } from "next/navigation";
-import { requireWebsitePageAccess } from "@/lib/websites";
+import {
+  requireWebsitePageAccess,
+  type WebsitePageAccess,
+} from "@/lib/websites";
 import { isDemoMode } from "@/lib/demo";
 import { getAnalyticsRepository } from "@/lib/analytics";
-import { inferInterval } from "@/lib/utils/date";
+import { goalSchema } from "@/lib/goal";
+import { getGoalComparison, getGoalOptions } from "@/lib/goal-report";
+import { GoalsDashboard } from "@/components/analytics/goals-dashboard";
+import {
+  getPreviousPeriod,
+  inferInterval,
+  parseFilters,
+} from "@/lib/utils/date";
 import { AnalyticsOverview } from "@/components/analytics/overview";
-import type { BreakdownProperty, StatsFilter } from "@tidemeter/analytics";
+import type {
+  AnalyticsRepository,
+  BreakdownProperty,
+  StatsQuery,
+} from "@tidemeter/analytics";
 
 interface Props {
   params: Promise<{ websiteId: string }>;
-  searchParams: Promise<{ from?: string; to?: string; filters?: string }>;
+  searchParams: Promise<{
+    from?: string;
+    to?: string;
+    filters?: string;
+    view?: string;
+    type?: string;
+    value?: string;
+  }>;
 }
 
 const BREAKDOWN_PROPERTIES: BreakdownProperty[] = [
@@ -28,65 +49,12 @@ const BREAKDOWN_PROPERTIES: BreakdownProperty[] = [
   "screen_size",
 ];
 
-const VALID_FILTER_OPERATORS = new Set(["eq", "neq", "contains"]);
-const VALID_FILTER_PROPERTIES = new Set([
-  "url_path",
-  "referrer_domain",
-  "country",
-  "region",
-  "city",
-  "browser",
-  "browser_version",
-  "os",
-  "os_version",
-  "device_type",
-  "screen_size",
-  "utm_source",
-  "utm_medium",
-  "utm_campaign",
-  "utm_content",
-  "utm_term",
-  "entry_page",
-  "exit_page",
-  "hostname",
-  "page_title",
-]);
-
 function getDateRange(sp: { from?: string; to?: string }) {
   const to = sp.to ? new Date(sp.to) : new Date();
   const from = sp.from
     ? new Date(sp.from)
     : new Date(to.getTime() - 30 * 24 * 60 * 60 * 1000);
   return { from, to };
-}
-
-function getPreviousPeriod(dateRange: { from: Date; to: Date }) {
-  const durationMs = dateRange.to.getTime() - dateRange.from.getTime();
-  return {
-    from: new Date(dateRange.from.getTime() - durationMs),
-    to: new Date(dateRange.from.getTime()),
-  };
-}
-
-function parseFiltersFromParam(filtersParam?: string): StatsFilter[] {
-  if (!filtersParam) return [];
-  try {
-    const parsed = JSON.parse(filtersParam);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((f: unknown): f is StatsFilter => {
-      if (!f || typeof f !== "object") return false;
-      const candidate = f as Record<string, unknown>;
-      return (
-        typeof candidate.property === "string" &&
-        typeof candidate.operator === "string" &&
-        typeof candidate.value === "string" &&
-        VALID_FILTER_PROPERTIES.has(candidate.property) &&
-        VALID_FILTER_OPERATORS.has(candidate.operator)
-      );
-    });
-  } catch {
-    return [];
-  }
 }
 
 export default async function WebsiteAnalyticsPage({
@@ -104,51 +72,98 @@ export default async function WebsiteAnalyticsPage({
   const { website, numericId: websiteId, publicId } = access;
 
   const dateRange = getDateRange(sp);
-  const previousDateRange = getPreviousPeriod(dateRange);
-  const filters = parseFiltersFromParam(sp.filters);
+  if (!(dateRange.from <= dateRange.to)) notFound();
+  const filters = parseFilters(
+    new URLSearchParams({ filters: sp.filters ?? "" }),
+  );
   const repo = await getAnalyticsRepository();
-  const interval = inferInterval(dateRange);
-
   const query = { websiteId, dateRange, filters };
-  const previousQuery = { websiteId, dateRange: previousDateRange, filters };
-
-  const [
-    stats,
-    previousStats,
-    timeSeries,
-    previousTimeSeries,
-    activeVisitors,
-    ...breakdowns
-  ] = await Promise.all([
-    repo.getStats(query),
-    repo.getStats(previousQuery),
-    repo.getTimeSeries(query, interval),
-    repo.getTimeSeries(previousQuery, interval),
+  const [activeVisitors, report] = await Promise.all([
     isDemoMode() ? null : repo.getActiveVisitors(websiteId),
-    ...BREAKDOWN_PROPERTIES.map((property) =>
-      repo.getBreakdown(query, property, 10),
-    ),
+    sp.view === "goals"
+      ? getGoals(repo, query, access, sp)
+      : getTraffic(repo, query),
   ]);
+
+  return (
+    <AnalyticsOverview
+      websiteId={publicId}
+      websiteName={website.name}
+      dateRange={{
+        from: dateRange.from.toISOString(),
+        to: dateRange.to.toISOString(),
+      }}
+      activeVisitors={activeVisitors}
+      filters={filters}
+      report={report}
+    />
+  );
+}
+
+async function getGoals(
+  repo: AnalyticsRepository,
+  query: StatsQuery,
+  { website, publicId, canEdit }: WebsitePageAccess,
+  { type, value }: { type?: string; value?: string },
+) {
+  const primaryGoal = website.primaryGoal ?? null;
+  let goal = primaryGoal;
+  if (type !== undefined || value !== undefined) {
+    const preview = goalSchema.safeParse({ type, value });
+    if (!preview.success) notFound();
+    goal = preview.data;
+  }
+
+  const [options, comparison] = await Promise.all([
+    getGoalOptions(repo, query),
+    goal
+      ? getGoalComparison(repo, { ...query, domain: website.domain, goal })
+      : null,
+  ]);
+
+  return {
+    view: "goals" as const,
+    panel: (
+      <GoalsDashboard
+        key={publicId}
+        websiteId={publicId}
+        canEdit={canEdit}
+        primaryGoal={primaryGoal}
+        goal={goal}
+        options={options}
+        comparison={comparison}
+      />
+    ),
+  };
+}
+
+async function getTraffic(repo: AnalyticsRepository, query: StatsQuery) {
+  const interval = inferInterval(query.dateRange);
+  const previousQuery = {
+    ...query,
+    dateRange: getPreviousPeriod(query.dateRange),
+  };
+  const [stats, previousStats, timeSeries, previousTimeSeries, ...breakdowns] =
+    await Promise.all([
+      repo.getStats(query),
+      repo.getStats(previousQuery),
+      repo.getTimeSeries(query, interval),
+      repo.getTimeSeries(previousQuery, interval),
+      ...BREAKDOWN_PROPERTIES.map((property) =>
+        repo.getBreakdown(query, property, 10),
+      ),
+    ]);
 
   const breakdownMap = Object.fromEntries(
     BREAKDOWN_PROPERTIES.map((prop, i) => [prop, breakdowns[i]]),
   ) as Record<BreakdownProperty, Awaited<ReturnType<typeof repo.getBreakdown>>>;
 
-  return (
-    <AnalyticsOverview
-      websiteId={publicId}
-      websiteName={website.name as string}
-      dateRange={{
-        from: dateRange.from.toISOString(),
-        to: dateRange.to.toISOString(),
-      }}
-      stats={stats}
-      previousStats={previousStats}
-      timeSeries={timeSeries}
-      previousTimeSeries={previousTimeSeries}
-      breakdowns={breakdownMap}
-      activeVisitors={activeVisitors}
-      filters={filters}
-    />
-  );
+  return {
+    view: "traffic" as const,
+    stats,
+    previousStats,
+    timeSeries,
+    previousTimeSeries,
+    breakdowns: breakdownMap,
+  };
 }

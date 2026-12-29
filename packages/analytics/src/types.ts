@@ -133,7 +133,42 @@ export interface BreakdownResult {
   total: number;
 }
 
-// ── User Journey Types ──────────────────────────────────────────────
+// ── Goal Types ──────────────────────────────────────────────────────
+
+export interface GoalDefinition {
+  type: "event" | "page";
+  value: string;
+}
+
+export interface GoalQuery extends StatsQuery {
+  goal: GoalDefinition;
+  domain: string;
+}
+
+export interface GoalOptions {
+  events: string[];
+  pages: string[];
+}
+
+export interface GoalMetrics {
+  sessions: number;
+  convertedSessions: number;
+  completions: number;
+  /** Percentage of eligible sessions that converted, or null without sessions. */
+  conversionRate: number | null;
+}
+
+export interface GoalBreakdownRow extends GoalMetrics {
+  value: string;
+  other?: boolean;
+}
+
+export interface GoalResult {
+  summary: GoalMetrics;
+  sources: GoalBreakdownRow[];
+  campaigns: GoalBreakdownRow[];
+  entryPages: GoalBreakdownRow[];
+}
 
 // ── Funnel Types ────────────────────────────────────────────────────
 
@@ -307,6 +342,8 @@ export interface AnalyticsRepository {
     limit?: number,
   ): Promise<BreakdownResult>;
   getActiveVisitors(websiteId: string, minutes?: number): Promise<number>;
+  getGoalOptions(query: StatsQuery): Promise<GoalOptions>;
+  getGoalReport(query: GoalQuery): Promise<GoalResult>;
 
   // User journey operations
   linkVisitorIdentity(

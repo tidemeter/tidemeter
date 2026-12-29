@@ -172,6 +172,10 @@ export interface Website {
   excludedQueryParams?: string | null;
   urlMasks?: string | null;
   allowedEventProperties?: string | null;
+  primaryGoal?: {
+    type: 'event' | 'page';
+    value: string;
+  } | null;
   /**
    * IANA timezone (e.g. America/New_York)
    */
@@ -402,6 +406,7 @@ export interface WebsitesSelect<T extends boolean = true> {
   excludedQueryParams?: T;
   urlMasks?: T;
   allowedEventProperties?: T;
+  primaryGoal?: T;
   timezone?: T;
   isActive?: T;
   publicId?: T;

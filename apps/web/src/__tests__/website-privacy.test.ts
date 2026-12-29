@@ -142,6 +142,8 @@ it("keeps team viewers read-only even when they created the site", async () => {
     { domain: "other.example" },
     { shareId: "new-link" },
     { shareId: null },
+    { primaryGoal: { type: "event", value: "signup" } },
+    { primaryGoal: null },
     { urlMasks: "/orders/:id" },
   ]) {
     expect((await patch(change)).status).toBe(403);
@@ -160,6 +162,43 @@ it("keeps team viewers read-only even when they created the site", async () => {
     canDeleteHistory: false,
   });
   expect(data).not.toHaveProperty("excludedIps");
+});
+
+it("allows a team admin to set, replace and clear the primary goal", async () => {
+  teamMember("admin");
+  for (const primaryGoal of [
+    { type: "event", value: "signup" },
+    { type: "page", value: "/welcome" },
+    null,
+  ]) {
+    expect((await patch({ primaryGoal })).status).toBe(200);
+    expect(mocks.update).toHaveBeenLastCalledWith({
+      collection: "websites",
+      id: String(site.id),
+      user: expect.objectContaining({ id: "8" }),
+      data: { primaryGoal },
+      overrideAccess: false,
+    });
+  }
+});
+
+it("rejects malformed or reserved primary goals before saving settings", async () => {
+  for (const primaryGoal of [
+    { type: "event", value: "signup", extra: true },
+    { type: "event", value: "  " },
+    { type: "event", value: "pageview" },
+    { type: "event", value: "identify" },
+    { type: "event", value: "a".repeat(256) },
+    { type: "event", value: "bad\0name" },
+    { type: "page", value: "welcome" },
+    { type: "page", value: "/welcome?token=private" },
+    { type: "page", value: "/ok#hash" },
+    { type: "page", value: "/" + "a".repeat(2048) },
+    { type: "unknown", value: "/welcome" },
+  ]) {
+    expect((await patch({ primaryGoal })).status).toBe(400);
+  }
+  expect(mocks.update).not.toHaveBeenCalled();
 });
 
 it("lets team admins edit general settings and sharing but keeps privacy owner-only", async () => {

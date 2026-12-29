@@ -41,10 +41,19 @@ import type {
   VisitorProfileResult,
   FunnelQuery,
   FunnelResult,
+  GoalQuery,
+  GoalOptions,
+  GoalResult,
   RetentionQuery,
   RetentionResult,
 } from "../types.js";
 import { buildFunnelResult } from "../funnel.ts";
+import {
+  buildGoalOptions,
+  buildGoalResult,
+  type GoalOptionRow,
+  type GoalRow,
+} from "../goals.ts";
 import { buildRetention, type RetentionRow } from "../retention.ts";
 
 /** Escape LIKE wildcard characters so user input is treated literally. */
@@ -212,13 +221,20 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     });
   }
 
-  private pageviewWhere({ websiteId, dateRange, filters }: StatsQuery) {
-    const sessionFilters = filtersFor(sessionColumns, filters);
+  private eventRange({ websiteId, dateRange }: StatsQuery) {
     return and(
       eq(pageEvents.websiteId, websiteId),
-      eq(pageEvents.eventName, "pageview"),
       gte(pageEvents.timestamp, dateRange.from),
       lte(pageEvents.timestamp, dateRange.to),
+    );
+  }
+
+  private pageviewWhere(query: StatsQuery) {
+    const { websiteId, filters } = query;
+    const sessionFilters = filtersFor(sessionColumns, filters);
+    return and(
+      this.eventRange(query),
+      eq(pageEvents.eventName, "pageview"),
       ...filtersFor(eventColumns, filters),
       sessionFilters.length
         ? inArray(
@@ -443,6 +459,79 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         }),
       ),
     };
+  }
+
+  async getGoalOptions(query: StatsQuery): Promise<GoalOptions> {
+    const rows = await this.db.execute<GoalOptionRow>(sql`
+      WITH choices AS (
+        SELECT CASE WHEN event_name = 'pageview' THEN 'pages' ELSE 'events' END AS kind,
+          CASE WHEN event_name = 'pageview' THEN url_path ELSE event_name END AS value
+        FROM ${pageEvents}
+        WHERE ${this.eventRange(query)} AND event_name NOT IN ('identify', '')
+      ), ranked AS (
+        SELECT kind, value, row_number() OVER (
+          PARTITION BY kind ORDER BY count(*) DESC, value COLLATE "C"
+        ) AS position
+        FROM choices GROUP BY kind, value
+      )
+      SELECT kind, value FROM ranked WHERE position <= 50 ORDER BY kind, position
+    `);
+    return buildGoalOptions(rows);
+  }
+
+  async getGoalReport(query: GoalQuery): Promise<GoalResult> {
+    const { goal, filters } = query;
+    const domain = query.domain.trim().toLowerCase();
+    const pageview = and(
+      eq(pageEvents.eventName, "pageview"),
+      ...filtersFor(eventColumns, filters),
+    );
+    const sessionFilter = and(...filtersFor(sessionColumns, filters));
+    const match =
+      goal.type === "event"
+        ? eq(pageEvents.eventName, goal.value)
+        : and(
+            eq(pageEvents.eventName, "pageview"),
+            eq(pageEvents.urlPath, goal.value),
+          );
+
+    // Qualify visits by matching pageviews without filtering away later goals.
+    // Entry attribution uses the complete session even if it began before the range.
+    const rows = await this.db.execute<GoalRow>(sql`
+      WITH visits AS (
+        SELECT session_id, visitor_id, count(*) FILTER (WHERE ${match}) AS hits
+        FROM ${pageEvents}
+        WHERE ${this.eventRange(query)}
+        GROUP BY session_id, visitor_id
+        HAVING bool_or(${pageview})
+      ), ranked AS (
+        SELECT dimension, value, count(*) AS sessions,
+          count(*) FILTER (WHERE hits > 0) AS converted, sum(hits) AS completions,
+          row_number() OVER (
+            PARTITION BY dimension ORDER BY count(*) DESC, value COLLATE "C"
+          ) AS position
+        FROM visits
+        LEFT JOIN ${sessions} ON sessions.id = visits.session_id
+          AND sessions.website_id = ${query.websiteId}
+          AND sessions.visitor_id = visits.visitor_id
+        CROSS JOIN LATERAL (VALUES
+          ('summary', ''),
+          ('sources', CASE
+            WHEN utm_source <> '' THEN utm_source
+            WHEN referrer_domain <> '' AND lower(referrer_domain) <> ${domain}
+              AND lower(referrer_domain) NOT LIKE ${`%.${escapeLike(domain)}`}
+            THEN referrer_domain
+            ELSE 'Direct / unknown' END),
+          ('campaigns', coalesce(nullif(utm_campaign, ''), 'No campaign')),
+          ('entryPages', coalesce(nullif(entry_page, ''), 'Unknown'))
+        ) AS breakdown(dimension, value)
+        WHERE ${sessionFilter ?? sql`true`}
+        GROUP BY dimension, value
+      )
+      SELECT dimension, value, sessions, converted, completions
+      FROM ranked WHERE position <= 10 ORDER BY dimension, position
+    `);
+    return buildGoalResult(rows);
   }
 
   async getActiveVisitors(websiteId: string, minutes = 5): Promise<number> {

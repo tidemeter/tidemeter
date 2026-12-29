@@ -61,7 +61,10 @@ export async function getAccessibleWebsite(user: User, param: string) {
 }
 
 export type WebsitePageAccess = {
-  website: Pick<Website, "id" | "publicId" | "name" | "domain" | "isActive">;
+  website: Pick<
+    Website,
+    "id" | "publicId" | "name" | "domain" | "isActive" | "primaryGoal"
+  >;
   canEdit: boolean;
   /** Canonical numeric id that analytics data is keyed by. */
   numericId: string;

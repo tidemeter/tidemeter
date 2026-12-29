@@ -5,6 +5,15 @@ export interface DateRange {
   to: Date;
 }
 
+export function getPreviousPeriod({ from, to }: DateRange): DateRange {
+  // Both endpoints are inclusive, so the previous period ends 1 ms before this one.
+  const duration = to.getTime() - from.getTime() + 1;
+  return {
+    from: new Date(from.getTime() - duration),
+    to: new Date(from.getTime() - 1),
+  };
+}
+
 export function parseDateRange(searchParams: URLSearchParams): DateRange {
   const fromStr = searchParams.get("from");
   const toStr = searchParams.get("to");

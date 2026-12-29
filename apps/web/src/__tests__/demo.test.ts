@@ -1,14 +1,20 @@
 import { NextRequest } from "next/server";
+import type { Payload } from "payload";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const payload = vi.hoisted(() => ({
   auth: vi.fn(),
   find: vi.fn(),
   findByID: vi.fn(),
+  create: vi.fn(),
+  update: vi.fn(),
   delete: vi.fn(),
 }));
 const refreshDemoDates = vi.hoisted(() => vi.fn());
-vi.mock("@tidemeter/analytics", () => ({ refreshDemoDates }));
+vi.mock("@tidemeter/analytics", () => ({
+  refreshDemoDates,
+  hasAnalyticsData: async () => true,
+}));
 vi.mock("payload", () => ({ getPayload: () => payload }));
 vi.mock("@payload-config", () => ({ default: {} }));
 vi.mock("next/headers", () => ({ headers: () => new Headers() }));
@@ -22,7 +28,7 @@ import { POST } from "@/app/api/dashboard/websites/[publicId]/funnels/route";
 import { requireWebsiteAccess } from "@/lib/auth";
 import { getDashboard } from "@/lib/dashboard";
 import { DEMO_DOMAIN, DEMO_EMAIL } from "@/lib/demo";
-import { generateSampleTraffic } from "@/lib/seed-demo";
+import { generateSampleTraffic, seedDemoData } from "@/lib/seed-demo";
 import { requireWebsitePageAccess } from "@/lib/websites";
 import { proxy } from "@/proxy";
 
@@ -44,6 +50,28 @@ afterEach(() => {
 });
 
 describe("public demo", () => {
+  it("adds the signup goal once when upgrading existing sample data", async () => {
+    const primaryGoal = { type: "event", value: "signup" };
+    const site = { ...sample };
+    payload.update.mockImplementation(({ data }) => Object.assign(site, data));
+    payload.find.mockImplementation(({ collection }) => {
+      if (collection === "users") return { docs: [user] };
+      return { docs: collection === "websites" ? [site] : [] };
+    });
+    await seedDemoData(payload as unknown as Payload);
+    await seedDemoData(payload as unknown as Payload);
+    expect(payload.update).toHaveBeenCalledOnce();
+    expect(payload.update).toHaveBeenCalledWith({
+      collection: "websites",
+      id: sample.id,
+      data: { primaryGoal },
+    });
+    expect(await requireWebsitePageAccess(sample.publicId)).toMatchObject({
+      website: { primaryGoal },
+      canEdit: false,
+    });
+  });
+
   it("uses daily visitor IDs and links returning accounts across days", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2030-01-03T00:12:00Z"));

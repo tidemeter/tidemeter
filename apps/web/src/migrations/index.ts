@@ -3,6 +3,7 @@ import * as migration_20260621_000000_websites_public_id from './20260621_000000
 import * as migration_20261117_181635_payload_auth_security from './20261117_181635_payload_auth_security';
 import * as migration_20261225_133808_website_excluded_ips from './20261225_133808_website_excluded_ips';
 import * as migration_20261225_134919_website_privacy from './20261225_134919_website_privacy';
+import * as migration_20261229_124024_website_primary_goal from './20261229_124024_website_primary_goal';
 
 export const migrations = [
   {
@@ -28,6 +29,11 @@ export const migrations = [
   {
     up: migration_20261225_134919_website_privacy.up,
     down: migration_20261225_134919_website_privacy.down,
-    name: '20261225_134919_website_privacy'
+    name: '20261225_134919_website_privacy',
+  },
+  {
+    up: migration_20261229_124024_website_primary_goal.up,
+    down: migration_20261229_124024_website_primary_goal.down,
+    name: '20261229_124024_website_primary_goal'
   },
 ];

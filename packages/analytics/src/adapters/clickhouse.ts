@@ -21,10 +21,19 @@ import type {
   JourneyStep,
   FunnelQuery,
   FunnelResult,
+  GoalQuery,
+  GoalOptions,
+  GoalResult,
   RetentionQuery,
   RetentionResult,
 } from "../types.js";
 import { buildFunnelResult } from "../funnel.ts";
+import {
+  buildGoalOptions,
+  buildGoalResult,
+  type GoalOptionRow,
+  type GoalRow,
+} from "../goals.ts";
 import { buildRetention, type RetentionRow } from "../retention.ts";
 
 interface ClickHouseConfig {
@@ -46,8 +55,15 @@ function rangeParams(websiteId: string, dateRange: DateRange) {
     websiteId: websiteUUID(websiteId),
     from: Math.floor(dateRange.from.getTime() / 1000),
     to: Math.floor(dateRange.to.getTime() / 1000),
+    fromMillis: dateRange.from.getTime(),
+    toMillis: dateRange.to.getTime(),
   };
 }
+
+// Use the indexed timestamp to narrow the scan, then split the edge seconds
+// at the exact millisecond so adjacent reporting periods cannot overlap.
+const eventRange = `e.timestamp BETWEEN {from:DateTime} AND {to:DateTime}
+  AND toInt64(e.timestamp) * 1000 + e.millisecond BETWEEN {fromMillis:Int64} AND {toMillis:Int64}`;
 
 // All copies of a link agree even before ReplacingMergeTree merges them.
 // Exclude shared daily IDs before comparing accounts or filtering events.
@@ -65,6 +81,7 @@ function sessionQuery({
   byVisitor = false,
   allTime = false,
   pageviewFilter = "",
+  goalFilter = "",
 } = {}) {
   const range = allTime
     ? ""
@@ -87,6 +104,7 @@ function sessionQuery({
       toUInt32(countIf(e.event_name = 'pageview')) AS pageviews,
       toUInt32(countIf(e.event_name != 'pageview')) AS events,
       ${pageviewFilter ? `countIf(${pageviewFilter}) AS matching_views,` : ""}
+      ${goalFilter ? `countIf(${goalFilter}) AS hits,` : ""}
       count() = 1 AS is_bounce,
       argMin(e.url_path, event_order) AS entry_page,
       argMax(e.url_path, event_order) AS exit_page,
@@ -298,13 +316,13 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     });
   }
 
-  private reportScope({ websiteId, dateRange, filters }: StatsQuery) {
+  private reportScope(
+    { websiteId, dateRange, filters }: StatsQuery,
+    goalFilter = "",
+  ) {
     const events = this.buildFilterClause(filters);
     const sessions = this.buildFilterClause(filters, "sessions");
-    const pageviewFilter = `e.event_name = 'pageview'
-      AND e.timestamp >= {from:DateTime}
-      AND e.timestamp <= {to:DateTime}
-      ${events.clause}`;
+    const pageviewFilter = `e.event_name = 'pageview' AND ${eventRange} ${events.clause}`;
 
     // Only entry and exit filters need the full session on pageview reports.
     const sessionFilter = sessions.clause
@@ -313,7 +331,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     return {
       pageviews: `SELECT * FROM page_events AS e
         WHERE e.website_id = {websiteId:UUID} AND ${pageviewFilter} ${sessionFilter}`,
-      visits: `${sessionQuery({ pageviewFilter })}
+      visits: `${sessionQuery({ pageviewFilter, goalFilter })}
         HAVING matching_views > 0 ${sessions.clause}`,
       params: {
         ...rangeParams(websiteId, dateRange),
@@ -453,6 +471,63 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
         }),
       ),
     };
+  }
+
+  async getGoalOptions({
+    websiteId,
+    dateRange,
+  }: StatsQuery): Promise<GoalOptions> {
+    const result = await this.client.query({
+      query: `
+        SELECT if(event_name = 'pageview', 'pages', 'events') AS kind,
+          if(event_name = 'pageview', url_path, event_name) AS value
+        FROM page_events AS e
+        WHERE e.website_id = {websiteId:UUID} AND ${eventRange}
+          AND event_name NOT IN ('identify', '')
+        GROUP BY kind, value ORDER BY count() DESC, value
+        LIMIT 50 BY kind
+      `,
+      query_params: rangeParams(websiteId, dateRange),
+      format: "JSONEachRow",
+    });
+    return buildGoalOptions(await result.json<GoalOptionRow>());
+  }
+
+  async getGoalReport(query: GoalQuery): Promise<GoalResult> {
+    const match =
+      query.goal.type === "event"
+        ? "e.event_name = {goal:String}"
+        : "e.event_name = 'pageview' AND e.url_path = {goal:String}";
+    // Only the qualifying pageview needs to satisfy the dashboard filters.
+    const scope = this.reportScope(query, `${eventRange} AND ${match}`);
+
+    const result = await this.client.query({
+      query: `
+        SELECT breakdown.1 AS dimension, breakdown.2 AS value,
+          count() AS sessions, countIf(hits > 0) AS converted, sum(hits) AS completions
+        FROM (${scope.visits})
+        ARRAY JOIN [
+          ('summary', ''),
+          ('sources', multiIf(
+            utm_source != '', utm_source,
+            referrer_domain != '' AND lower(referrer_domain) != {domain:String}
+              AND NOT endsWith(lower(referrer_domain), concat('.', {domain:String})),
+            referrer_domain, 'Direct / unknown')),
+          ('campaigns', if(utm_campaign = '', 'No campaign', utm_campaign)),
+          ('entryPages', if(entry_page = '', 'Unknown', entry_page))
+        ] AS breakdown
+        GROUP BY dimension, value
+        ORDER BY sessions DESC, value
+        LIMIT 10 BY dimension
+      `,
+      query_params: {
+        ...scope.params,
+        goal: query.goal.value,
+        domain: query.domain.trim().toLowerCase(),
+      },
+      format: "JSONEachRow",
+    });
+    return buildGoalResult(await result.json<GoalRow>());
   }
 
   async getActiveVisitors(websiteId: string, minutes = 5): Promise<number> {

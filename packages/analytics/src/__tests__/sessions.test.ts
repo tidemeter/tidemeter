@@ -136,6 +136,150 @@ const databases = [
 
 for (const { type, url } of databases) {
   it.skipIf(!url)(
+    `${type} attributes goals to entry sessions and filters qualifying pageviews only`,
+    async () => {
+      const repo = await createAnalyticsRepository(
+        type === "postgresql" ? { type, url } : { type, clickhouseUrl: url },
+      );
+      const websiteId = randomUUID();
+      const first = { websiteId, sessionId: randomUUID() };
+      const next = { websiteId, sessionId: randomUUID() };
+      const query = {
+        websiteId,
+        dateRange: { from: dateRange.from, to: new Date(start + 1_800_000) },
+        domain: "Example.com",
+        goal: { type: "event" as const, value: "signup" },
+      };
+      try {
+        await repo.insertEvents([
+          event(0, "/", {
+            ...first,
+            utmSource: "twitter",
+            utmCampaign: "launch",
+            referrerDomain: "t.co",
+          }),
+          event(1, "/pricing", first),
+          event(2, "/signup", { ...first, eventName: "signup" }),
+          event(2.5, "/signup", { ...first, eventName: "signup" }),
+          event(3, "/success", first),
+          // A second visit by the same visitor never inherits conversion credit.
+          event(1800, "/pricing", {
+            ...next,
+            referrerDomain: "app.example.com",
+          }),
+          event(1800.1, "/success", { ...next, eventName: "signup" }),
+          event(1, "/about", {
+            websiteId,
+            sessionId: randomUUID(),
+            referrerDomain: "otherexample.com",
+          }),
+          // Exclude goal-only sessions, and never cross site boundaries.
+          event(3, "/success", {
+            websiteId,
+            sessionId: randomUUID(),
+            eventName: "signup",
+          }),
+          event(1, "/other", {
+            websiteId: randomUUID(),
+            sessionId: randomUUID(),
+          }),
+        ]);
+        expect(await repo.getGoalOptions(query)).toEqual({
+          events: ["signup"],
+          pages: ["/pricing", "/", "/about", "/success"],
+        });
+        const report = await repo.getGoalReport(query);
+        expect(report.summary).toEqual({
+          sessions: 3,
+          convertedSessions: 1,
+          completions: 2,
+          conversionRate: (1 / 3) * 100,
+        });
+        expect(report.sources).toMatchObject([
+          { value: "Direct / unknown", convertedSessions: 0 },
+          { value: "otherexample.com", convertedSessions: 0 },
+          { value: "twitter", convertedSessions: 1 },
+        ]);
+        expect(report.campaigns).toMatchObject([
+          { value: "No campaign", sessions: 2, completions: 0 },
+          { value: "launch", sessions: 1, completions: 2 },
+        ]);
+        // The signup at 1800.1s falls just after the report. Its pageview at
+        // 1800s must not also qualify the session for the following period.
+        const following = {
+          ...query,
+          dateRange: {
+            from: new Date(start + 1_800_001),
+            to: new Date(start + 1_801_000),
+          },
+        };
+        expect((await repo.getStats(following)).sessions).toBe(0);
+        expect((await repo.getGoalReport(following)).summary.sessions).toBe(0);
+
+        const filtered = await repo.getGoalReport({
+          ...query,
+          filters: [
+            { property: "utm_campaign", operator: "eq", value: "launch" },
+            { property: "exit_page", operator: "eq", value: "/success" },
+          ],
+        });
+        expect(filtered.summary).toEqual({
+          sessions: 1,
+          convertedSessions: 1,
+          completions: 2,
+          conversionRate: 100,
+        });
+        const partial = await repo.getGoalReport({
+          ...query,
+          dateRange: { from: new Date(start + 2_100), to: dateRange.to },
+          filters: [{ property: "entry_page", operator: "eq", value: "/" }],
+        });
+        expect(partial.entryPages).toMatchObject([
+          { value: "/", completions: 1 },
+        ]);
+        expect(partial.campaigns).toMatchObject([
+          { value: "launch", completions: 1 },
+        ]);
+        const page = await repo.getGoalReport({
+          ...query,
+          goal: { type: "page", value: "/signup" },
+        });
+        expect(page.summary).toMatchObject({
+          sessions: 3,
+          completions: 0,
+          conversionRate: 0,
+        });
+        const success = await repo.getGoalReport({
+          ...query,
+          goal: { type: "page", value: "/success" },
+          filters: [
+            { property: "url_path", operator: "eq", value: "/pricing" },
+          ],
+        });
+        expect(success.summary).toMatchObject({
+          sessions: 2,
+          completions: 1,
+          conversionRate: 50,
+        });
+        const excluded = await repo.getGoalReport({
+          ...query,
+          filters: [
+            { property: "entry_page", operator: "eq", value: "/" },
+            { property: "exit_page", operator: "eq", value: "/pricing" },
+          ],
+        });
+        expect(excluded.summary).toMatchObject({
+          sessions: 0,
+          conversionRate: null,
+        });
+        expect(excluded.sources).toEqual([]);
+      } finally {
+        await repo.close();
+      }
+    },
+  );
+
+  it.skipIf(!url)(
     `${type} deletes only the selected website's history before the UTC cutoff`,
     async () => {
       const repo = await createAnalyticsRepository(

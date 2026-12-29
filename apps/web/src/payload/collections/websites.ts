@@ -1,5 +1,6 @@
 import { APIError, type CollectionConfig } from "payload";
 import { randomBytes } from "crypto";
+import { goalSchema } from "@/lib/goal";
 import { databaseText } from "@/lib/validation";
 import {
   getWebsitePermissions,
@@ -200,6 +201,28 @@ export const Websites: CollectionConfig = {
         update: () => false,
       },
     })),
+    {
+      name: "primaryGoal",
+      type: "json",
+      admin: { description: "Default conversion goal on the website dashboard." },
+      jsonSchema: {
+        uri: "tidemeter://primaryGoal",
+        fileMatch: ["tidemeter://primaryGoal"],
+        schema: {
+          type: ["object", "null"],
+          properties: {
+            type: { enum: ["event", "page"] },
+            value: { type: "string" },
+          },
+          required: ["type", "value"],
+          additionalProperties: false,
+        },
+      },
+      validate: (value) =>
+        value == null ||
+        goalSchema.safeParse(value).success ||
+        "Choose a custom event or a success page path.",
+    },
     {
       name: "timezone",
       type: "text",

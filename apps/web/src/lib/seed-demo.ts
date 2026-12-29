@@ -363,7 +363,8 @@ export async function seedDemoData(payload: Payload): Promise<void> {
       },
     }));
 
-  const { id: websiteId } =
+  const primaryGoal = { type: "event", value: "signup" } as const;
+  const website =
     (await findDemoWebsite(payload, demoUser)) ??
     (await payload.create({
       collection: "websites",
@@ -374,8 +375,19 @@ export async function seedDemoData(payload: Payload): Promise<void> {
         createdBy: demoUser.id,
         publicId: generatePublicId(),
         isActive: true,
+        primaryGoal,
       },
     }));
+
+  const websiteId = website.id;
+  // Upgrade existing demo sites even when their sample traffic is already present.
+  if (!website.primaryGoal) {
+    await payload.update({
+      collection: "websites",
+      id: websiteId,
+      data: { primaryGoal },
+    });
+  }
 
   await seedFunnels(payload, websiteId, demoUser.id);
 

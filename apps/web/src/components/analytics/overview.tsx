@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState, useCallback } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -27,13 +27,19 @@ interface AnalyticsOverviewProps {
   websiteId: string;
   websiteName: string;
   dateRange: { from: string; to: string };
+  activeVisitors: number | null;
+  filters: StatsFilter[];
+  report:
+    | ({ view: "traffic" } & TrafficData)
+    | { view: "goals"; panel: React.ReactNode };
+}
+
+interface TrafficData {
   stats: StatsResult;
   previousStats: StatsResult;
   timeSeries: TimeSeriesResult;
   previousTimeSeries: TimeSeriesResult;
   breakdowns: Record<BreakdownProperty, BreakdownResult>;
-  activeVisitors: number | null;
-  filters: StatsFilter[];
 }
 
 function SectionHeader({ children }: { children: React.ReactNode }) {
@@ -94,11 +100,7 @@ export function AnalyticsOverview({
   websiteId,
   websiteName,
   dateRange,
-  stats,
-  previousStats,
-  timeSeries,
-  previousTimeSeries,
-  breakdowns,
+  report,
   activeVisitors,
   filters,
 }: AnalyticsOverviewProps) {
@@ -117,42 +119,26 @@ export function AnalyticsOverview({
     [dateRange.from, dateRange.to, searchParams],
   );
 
-  const buildUrl = useCallback(
-    (
-      overrides: {
-        dateRange?: { from: Date; to: Date };
-        newFilters?: StatsFilter[];
-      } = {},
-    ) => {
-      const params = new URLSearchParams();
-      const range = overrides.dateRange ?? currentRange;
-      params.set("from", range.from.toISOString());
-      params.set("to", range.to.toISOString());
-      const label = overrides.dateRange ? "" : currentRange.label;
-      if (label) params.set("label", label);
-      const f = overrides.newFilters ?? filters;
-      if (f.length > 0) {
-        params.set("filters", JSON.stringify(f));
-      }
-      return `${pathname}?${params.toString()}`;
-    },
-    [pathname, currentRange, filters],
-  );
+  function reportUrl(view: "traffic" | "goals") {
+    const params = new URLSearchParams(searchParams);
+    if (view === "goals") {
+      params.set("view", "goals");
+    } else {
+      params.delete("view");
+      params.delete("type");
+      params.delete("value");
+    }
+    return params.size ? `${pathname}?${params}` : pathname;
+  }
 
-  function handleDateChange(range: DateRange) {
-    const params = new URLSearchParams();
+  function updateReport(range: DateRange, nextFilters: StatsFilter[]) {
+    const params = new URLSearchParams(searchParams);
     params.set("from", range.from.toISOString());
     params.set("to", range.to.toISOString());
     params.set("label", range.label);
-    const f = filters;
-    if (f.length > 0) {
-      params.set("filters", JSON.stringify(f));
-    }
-    router.push(`${pathname}?${params.toString()}`);
-  }
-
-  function handleFiltersChange(newFilters: StatsFilter[]) {
-    router.push(buildUrl({ newFilters }));
+    if (nextFilters.length) params.set("filters", JSON.stringify(nextFilters));
+    else params.delete("filters");
+    router.push(`${pathname}?${params}`);
   }
 
   function handleFilterFromBreakdown(property: string, value: string) {
@@ -167,7 +153,7 @@ export function AnalyticsOverview({
       ...filters,
       { property, operator: "eq", value },
     ];
-    router.push(buildUrl({ newFilters }));
+    updateReport(currentRange, newFilters);
   }
 
   return (
@@ -190,12 +176,7 @@ export function AnalyticsOverview({
             />
           )}
         </div>
-        <div
-          className={cn(
-            "flex items-center gap-3",
-            activeVisitors === null && "flex-wrap",
-          )}
-        >
+        <div className="flex flex-wrap items-center gap-3">
           <Link href={`/${websiteId}/visitors`}>
             <Button variant="secondary" size="sm">
               <svg
@@ -250,13 +231,62 @@ export function AnalyticsOverview({
               Retention
             </Button>
           </Link>
-          <DateRangePicker value={currentRange} onChange={handleDateChange} />
+          <DateRangePicker
+            value={currentRange}
+            onChange={(range) => updateReport(range, filters)}
+          />
         </div>
       </div>
 
-      {/* Filter bar */}
-      <FilterBar filters={filters} onFiltersChange={handleFiltersChange} />
+      <div className="flex flex-wrap items-center gap-4">
+        <nav
+          aria-label="Analytics reports"
+          className="flex gap-1 rounded-xl border border-gray-200 bg-gray-50 p-1 dark:border-gray-800 dark:bg-gray-900/50"
+        >
+          {(["traffic", "goals"] as const).map((view) => {
+            const active = view === report.view;
+            return (
+              <Link
+                key={view}
+                href={reportUrl(view)}
+                prefetch={false}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "rounded-lg px-4 py-1.5 text-sm font-medium capitalize",
+                  active
+                    ? "bg-white text-gray-900 shadow-sm dark:bg-gray-800 dark:text-white"
+                    : "text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-white",
+                )}
+              >
+                {view}
+              </Link>
+            );
+          })}
+        </nav>
+        <FilterBar
+          filters={filters}
+          onFiltersChange={(next) => updateReport(currentRange, next)}
+        />
+      </div>
+      {report.view === "goals" ? (
+        report.panel
+      ) : (
+        <TrafficReport {...report} onFilterAdd={handleFilterFromBreakdown} />
+      )}
+    </div>
+  );
+}
 
+function TrafficReport({
+  stats,
+  previousStats,
+  timeSeries,
+  previousTimeSeries,
+  breakdowns,
+  onFilterAdd,
+}: TrafficData & { onFilterAdd: (property: string, value: string) => void }) {
+  return (
+    <>
       {/* Key metrics — 6 stat cards with comparison */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <StatCard
@@ -308,11 +338,8 @@ export function AnalyticsOverview({
       {/* Tabbed breakdown panels */}
       <div className="space-y-3">
         <SectionHeader>Breakdowns</SectionHeader>
-        <BreakdownTabs
-          breakdowns={breakdowns}
-          onFilterAdd={handleFilterFromBreakdown}
-        />
+        <BreakdownTabs breakdowns={breakdowns} onFilterAdd={onFilterAdd} />
       </div>
-    </div>
+    </>
   );
 }

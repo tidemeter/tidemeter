@@ -4,6 +4,7 @@ import { Forbidden, getPayload } from "payload";
 import { z } from "zod";
 import config from "@payload-config";
 import { requireWebsiteAccess } from "@/lib/auth";
+import { goalSchema } from "@/lib/goal";
 import { blockList, getClientIp, normalizeIp } from "@/lib/ingestion/ip";
 import { list, validMask } from "@/lib/ingestion/privacy";
 import { databaseText } from "@/lib/validation";
@@ -50,6 +51,7 @@ const settings = z
   .object({
     name: databaseText.trim().min(1, "Website name is required."),
     domain: databaseText.trim().toLowerCase().min(1, "Domain is required."),
+    primaryGoal: goalSchema.nullable(),
     shareId: databaseText.nullable(),
     ...privacyFields,
   })
