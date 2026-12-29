@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.28](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.27...tidemeter-v0.1.28) (2026-12-29)
+
+
+### Features
+
+* add goals dashboard and same-session conversion attribution. ([36bdf72](https://github.com/tidemeter/tidemeter/commit/36bdf72599cdf00da740c91816e5a72702074341))
+
 ## [0.1.27](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.26...tidemeter-v0.1.27) (2026-12-25)
 
 
