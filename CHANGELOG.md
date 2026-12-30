@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.31](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.30...tidemeter-v0.1.31) (2026-12-30)
+
+
+### Features
+
+* add no-code click and visibility tracking. ([10a2daf](https://github.com/tidemeter/tidemeter/commit/10a2daf85fdab85df8826e1681bda1a8098b64d4))
+
 ## [0.1.30](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.29...tidemeter-v0.1.30) (2026-12-30)
 
 
