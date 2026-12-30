@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.29](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.28...tidemeter-v0.1.29) (2026-12-29)
+
+
+### Features
+
+* add marketing channels and event property breakdowns. ([4a1c68b](https://github.com/tidemeter/tidemeter/commit/4a1c68b5f5d4e9f59fca51ef2b5158dcf02afb9a))
+
 ## [0.1.28](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.27...tidemeter-v0.1.28) (2026-12-29)
 
 
