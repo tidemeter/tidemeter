@@ -4,7 +4,6 @@ import React, { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { StatCard, DateRangePicker, Button, cn } from "@tidemeter/ui";
-import { TimeSeriesChart } from "./time-series-chart";
 import { BreakdownTabs } from "./breakdown-tabs";
 import type { ReportProps } from "@/lib/report";
 import { useReport } from "./use-report";
@@ -13,7 +12,6 @@ import { FilterBar } from "./filter-bar";
 import { formatNumber, formatDuration } from "@/lib/utils/date";
 import type {
   StatsResult,
-  TimeSeriesResult,
   BreakdownResult,
   BreakdownProperty,
   StatsFilter,
@@ -29,8 +27,7 @@ interface AnalyticsOverviewProps extends ReportProps {
 interface TrafficData {
   stats: StatsResult;
   previousStats: StatsResult;
-  timeSeries: TimeSeriesResult;
-  previousTimeSeries: TimeSeriesResult;
+  chart: React.ReactNode;
   breakdowns: Record<BreakdownProperty, BreakdownResult>;
 }
 
@@ -244,8 +241,7 @@ export function AnalyticsOverview(props: AnalyticsOverviewProps) {
 function TrafficReport({
   stats,
   previousStats,
-  timeSeries,
-  previousTimeSeries,
+  chart,
   breakdowns,
   onFilterAdd,
 }: TrafficData & { onFilterAdd: (property: string, value: string) => void }) {
@@ -292,11 +288,7 @@ function TrafficReport({
       {/* Time series chart */}
       <div className="space-y-3">
         <SectionHeader>Traffic Over Time</SectionHeader>
-        <TimeSeriesChart
-          data={timeSeries.data}
-          previousData={previousTimeSeries.data}
-          isLoading={false}
-        />
+        {chart}
       </div>
 
       {/* Tabbed breakdown panels */}

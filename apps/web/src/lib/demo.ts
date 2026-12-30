@@ -5,6 +5,17 @@ export const DEMO_EMAIL = "demo@demo.com";
 export const DEMO_DOMAIN = "demo.example.com";
 export const DEMO_PRIMARY_GOAL = { type: "event", value: "signup" } as const;
 
+// Keep the read-only examples in step with the demo's rolling traffic.
+export function demoChartNotes() {
+  const now = Date.now();
+  const daysAgo = (days: number) =>
+    new Date(now - days * 86_400_000).toISOString().slice(0, 10);
+  return [
+    { date: daysAgo(12), text: "Launched the new pricing page" },
+    { date: daysAgo(4), text: "Sent the product newsletter" },
+  ];
+}
+
 export function isDemoMode() {
   return process.env.DEMO_MODE === "true";
 }

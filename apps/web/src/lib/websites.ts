@@ -70,6 +70,7 @@ export type WebsitePageAccess = {
     | "isActive"
     | "primaryGoal"
     | "savedSegments"
+    | "chartNotes"
     | "updatedAt"
   >;
   canEdit: boolean;

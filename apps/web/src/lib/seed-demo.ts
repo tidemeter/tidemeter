@@ -19,6 +19,7 @@ import {
   DEMO_DOMAIN,
   DEMO_EMAIL,
   DEMO_PRIMARY_GOAL,
+  demoChartNotes,
   findDemoUser,
   findDemoWebsite,
   getDemoDatabaseUrl,
@@ -375,6 +376,7 @@ export async function seedDemoData(payload: Payload): Promise<void> {
     }));
 
   const primaryGoal = DEMO_PRIMARY_GOAL;
+  const chartNotes = demoChartNotes();
   const savedSegments: SavedSegment[] = [
     {
       name: "Mobile email visits to pricing",
@@ -398,18 +400,20 @@ export async function seedDemoData(payload: Payload): Promise<void> {
         isActive: true,
         primaryGoal,
         savedSegments,
+        chartNotes,
       },
     }));
 
   const websiteId = website.id;
   // Upgrade existing demo sites even when their sample traffic is already present.
-  if (!website.primaryGoal || !website.savedSegments) {
+  if (!website.primaryGoal || !website.savedSegments || !website.chartNotes) {
     await payload.update({
       collection: "websites",
       id: websiteId,
       data: {
         primaryGoal: website.primaryGoal ?? primaryGoal,
         savedSegments: website.savedSegments ?? savedSegments,
+        chartNotes: website.chartNotes ?? chartNotes,
       },
     });
   }

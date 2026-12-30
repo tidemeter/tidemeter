@@ -95,13 +95,3 @@ body {
 .dark .recharts-text {
   fill: #6b7280;
 }
-
-/* Chart tooltip CSS custom properties for dark mode */
-:root {
-  --tooltip-bg: #ffffff;
-  --tooltip-border: #e5e7eb;
-}
-.dark {
-  --tooltip-bg: #111827;
-  --tooltip-border: #374151;
-}

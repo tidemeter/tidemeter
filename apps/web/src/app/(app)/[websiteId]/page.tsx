@@ -11,6 +11,7 @@ import { getGoalComparison, getGoalOptions } from "@/lib/goal-report";
 import { GoalsDashboard } from "@/components/analytics/goals-dashboard";
 import { getPreviousPeriod, inferInterval } from "@/lib/utils/date";
 import { AnalyticsOverview } from "@/components/analytics/overview";
+import { TrafficChart } from "@/components/analytics/traffic-chart";
 import type {
   AnalyticsRepository,
   BreakdownProperty,
@@ -72,7 +73,7 @@ export default async function WebsiteAnalyticsPage({
     isDemoMode() ? null : repo.getActiveVisitors(access.numericId),
     sp.view === "goals"
       ? getGoals(repo, query, access, sp)
-      : getTraffic(repo, query),
+      : getTraffic(repo, query, access),
   ]);
 
   return (
@@ -121,7 +122,11 @@ async function getGoals(
   };
 }
 
-async function getTraffic(repo: AnalyticsRepository, query: StatsQuery) {
+async function getTraffic(
+  repo: AnalyticsRepository,
+  query: StatsQuery,
+  { website, publicId, canEdit }: WebsitePageAccess,
+) {
   const interval = inferInterval(query.dateRange);
   const previousQuery = {
     ...query,
@@ -146,8 +151,18 @@ async function getTraffic(repo: AnalyticsRepository, query: StatsQuery) {
     view: "traffic" as const,
     stats,
     previousStats,
-    timeSeries,
-    previousTimeSeries,
+    chart: (
+      <TrafficChart
+        key={publicId}
+        websiteId={publicId}
+        websiteUpdatedAt={website.updatedAt}
+        canEdit={canEdit}
+        notes={website.chartNotes ?? []}
+        dateRange={query.dateRange}
+        series={timeSeries}
+        previous={previousTimeSeries.data}
+      />
+    ),
     breakdowns: breakdownMap,
   };
 }

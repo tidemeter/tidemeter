@@ -5,6 +5,7 @@ import { refreshDemoDates } from "@tidemeter/analytics";
 import config from "@payload-config";
 import type { User } from "@/payload-types";
 import {
+  demoChartNotes,
   findDemoUser,
   findDemoWebsite,
   getDemoDatabaseUrl,
@@ -52,7 +53,7 @@ export const getDashboardWebsites = cache(async (user: User | null) => {
     await refreshDemoDates(getDemoDatabaseUrl(), String(site.id));
     lastDemoRefresh = today;
   }
-  return [site];
+  return [{ ...site, chartNotes: demoChartNotes() }];
 });
 
 // Only send the fields used by the dashboard to client components.

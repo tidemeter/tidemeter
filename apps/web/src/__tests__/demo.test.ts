@@ -52,8 +52,14 @@ afterEach(() => {
 });
 
 describe("public demo", () => {
-  it("adds the signup goal and mobile segment once to existing demo sites", async () => {
+  it("adds the goal, segment and dated notes once to existing demo sites", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-03-08T01:00:00Z"));
     const primaryGoal = { type: "event", value: "signup" };
+    const chartNotes = [
+      { date: "2026-02-24", text: "Launched the new pricing page" },
+      { date: "2026-03-04", text: "Sent the product newsletter" },
+    ];
     const savedSegments = [
       {
         name: "Mobile email visits to pricing",
@@ -80,12 +86,19 @@ describe("public demo", () => {
     expect(payload.update).toHaveBeenCalledWith({
       collection: "websites",
       id: sample.id,
-      data: { primaryGoal, savedSegments },
+      data: { primaryGoal, savedSegments, chartNotes },
     });
     expect(await requireWebsitePageAccess(sample.publicId)).toMatchObject({
-      website: { primaryGoal, savedSegments },
+      website: { primaryGoal, savedSegments, chartNotes },
       canEdit: false,
     });
+    vi.setSystemTime(new Date("2026-07-08T01:00:00Z"));
+    const refreshed = await requireWebsitePageAccess(sample.publicId);
+    expect(refreshed?.website.chartNotes?.map((note) => note.date)).toEqual([
+      "2026-06-26",
+      "2026-07-04",
+    ]);
+    expect(payload.update).toHaveBeenCalledOnce();
   });
 
   it("shows a signup and a drop-off for mobile email visits to pricing", () => {
@@ -205,6 +218,7 @@ describe("public demo", () => {
       ...sample,
       name: "Demo Website",
       shareId: "private-link",
+      chartNotes: [{ date: "2026-01-01", text: "Private note" }],
       excludedIps: "192.0.2.1",
       allowedEventProperties: "privateProperty",
     });
@@ -219,6 +233,10 @@ describe("public demo", () => {
       name: "Demo Website",
       domain: DEMO_DOMAIN,
       savedSegments: [],
+      chartNotes: [
+        { date: expect.any(String), text: "Launched the new pricing page" },
+        { date: expect.any(String), text: "Sent the product newsletter" },
+      ],
       shareId: null,
       canDeleteHistory: false,
     });

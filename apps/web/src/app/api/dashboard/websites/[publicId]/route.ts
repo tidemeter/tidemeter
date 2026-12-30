@@ -4,6 +4,8 @@ import { Forbidden, getPayload } from "payload";
 import { z } from "zod";
 import config from "@payload-config";
 import { requireWebsiteAccess } from "@/lib/auth";
+import { chartNotesSchema } from "@/lib/chart-notes";
+import { demoChartNotes, isDemoMode } from "@/lib/demo";
 import { goalSchema } from "@/lib/goal";
 import { savedSegmentsSchema } from "@/lib/segments";
 import { blockList, getClientIp, normalizeIp } from "@/lib/ingestion/ip";
@@ -54,6 +56,7 @@ const settings = z
     domain: databaseText.trim().toLowerCase().min(1, "Domain is required."),
     primaryGoal: goalSchema.nullable(),
     savedSegments: savedSegmentsSchema,
+    chartNotes: chartNotesSchema,
     shareId: databaseText.nullable(),
     ...privacyFields,
   })
@@ -84,6 +87,7 @@ export async function GET(req: NextRequest, { params }: Ctx) {
       name: w.name,
       domain: w.domain,
       savedSegments: w.savedSegments ?? [],
+      chartNotes: isDemoMode() ? demoChartNotes() : (w.chartNotes ?? []),
       shareId: auth.canEdit ? (w.shareId ?? null) : null,
       canDeleteHistory: auth.isOwner,
       ...(auth.isOwner && {

@@ -396,14 +396,11 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     query: StatsQuery,
     interval: TimeInterval,
   ): Promise<TimeSeriesResult> {
-    const truncFn =
-      interval === "hour"
-        ? sql`date_trunc('hour', ${pageEvents.timestamp})`
-        : interval === "day"
-          ? sql`date_trunc('day', ${pageEvents.timestamp})`
-          : interval === "week"
-            ? sql`date_trunc('week', ${pageEvents.timestamp})`
-            : sql`date_trunc('month', ${pageEvents.timestamp})`;
+    // Chart notes and ClickHouse use UTC dates regardless of the database timezone.
+    const unit = ["hour", "day", "week"].includes(interval)
+      ? interval
+      : "month";
+    const truncFn = sql`date_trunc(${unit}, ${pageEvents.timestamp} AT TIME ZONE 'UTC')`;
 
     const result = await this.db
       .select({
@@ -420,7 +417,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     return {
       interval,
       data: result.map((row) => ({
-        date: String(row.date),
+        date: `${row.date}+00`,
         visitors: Number(row.visitors),
         pageviews: Number(row.pageviews),
         sessions: Number(row.sessions),

@@ -1,5 +1,5 @@
-import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { useWebsiteList } from "./use-website-list";
 import { Button } from "@tidemeter/ui";
 import type { SavedSegment } from "@/lib/segments";
 import type { FilterBarProps } from "./filter-bar";
@@ -12,10 +12,11 @@ export function SavedSegments({
   filters,
   onFiltersChange,
 }: FilterBarProps) {
-  const router = useRouter();
+  const { save, pending, error, clearError } = useWebsiteList(
+    websiteId,
+    websiteUpdatedAt,
+  );
   const [name, setName] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const [pending, startTransition] = useTransition();
   const active = segments.find(
     (segment) =>
       segment.filters.length === filters.length &&
@@ -32,41 +33,12 @@ export function SavedSegments({
     if (
       window.confirm(`Delete “${segment.name}” for everyone on this website?`)
     ) {
-      save(segments.filter((s) => s !== segment));
+      saveSegments(segments.filter((s) => s !== segment));
     }
   }
 
-  function save(savedSegments: SavedSegment[]) {
-    setError("");
-    startTransition(async () => {
-      try {
-        const response = await fetch(`/api/dashboard/websites/${websiteId}`, {
-          method: "PATCH",
-          credentials: "include",
-          headers: {
-            "Content-Type": "application/json",
-            "If-Match": `"${websiteUpdatedAt}"`,
-          },
-          body: JSON.stringify({ savedSegments }),
-        });
-        if (response.status === 412) {
-          setError(
-            "Website settings changed. Review the refreshed segments and try again.",
-          );
-          router.refresh();
-          return;
-        }
-        if (response.status === 400) {
-          setError((await response.json()).error);
-          return;
-        }
-        if (!response.ok) throw new Error();
-        setName(null);
-        router.refresh();
-      } catch {
-        setError("Could not save segments. Check your access and try again.");
-      }
-    });
+  function saveSegments(savedSegments: SavedSegment[]) {
+    save({ savedSegments }, () => setName(null));
   }
 
   return (
@@ -83,7 +55,7 @@ export function SavedSegments({
             );
             if (selected) onFiltersChange(selected.filters);
             setName(null);
-            setError("");
+            clearError();
           }}
         >
           <option value="" disabled>
@@ -116,7 +88,7 @@ export function SavedSegments({
           className="flex flex-wrap items-center gap-1.5"
           onSubmit={(event) => {
             event.preventDefault();
-            save([...segments, { name: name.trim(), filters }]);
+            saveSegments([...segments, { name: name.trim(), filters }]);
           }}
         >
           <input
@@ -143,7 +115,7 @@ export function SavedSegments({
             disabled={pending}
             onClick={() => {
               setName(null);
-              setError("");
+              clearError();
             }}
           >
             Cancel

@@ -1,5 +1,6 @@
 import { APIError, type CollectionConfig } from "payload";
 import { randomBytes } from "crypto";
+import { chartNotesSchema } from "@/lib/chart-notes";
 import { goalSchema } from "@/lib/goal";
 import { savedSegmentsSchema } from "@/lib/segments";
 import { databaseText } from "@/lib/validation";
@@ -266,6 +267,27 @@ export const Websites: CollectionConfig = {
         "Use unique segment names and valid dashboard filters.",
     },
     {
+      name: "chartNotes",
+      type: "json",
+      admin: { description: "Dated notes on the website's traffic chart." },
+      jsonSchema: {
+        uri: "tidemeter://chartNotes",
+        fileMatch: ["tidemeter://chartNotes"],
+        schema: {
+          type: ["array", "null"],
+          items: {
+            type: "object",
+            required: ["date", "text"],
+            additionalProperties: false,
+            properties: {
+              date: { type: "string" },
+              text: { type: "string" },
+            },
+          },
+        },
+      },
+    },
+    {
       name: "timezone",
       type: "text",
       defaultValue: "UTC",
@@ -379,6 +401,12 @@ export const Websites: CollectionConfig = {
         if (typeof data?.name === "string") data.name = data.name.trim();
         if (typeof data?.domain === "string") {
           data.domain = data.domain.trim().toLowerCase();
+        }
+        if (data?.chartNotes != null) {
+          const notes = chartNotesSchema.safeParse(data.chartNotes);
+          if (!notes.success)
+            throw new APIError(notes.error.issues[0].message, 400);
+          data.chartNotes = notes.data;
         }
         return data;
       },

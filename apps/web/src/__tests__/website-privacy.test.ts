@@ -156,6 +156,7 @@ it("keeps team viewers read-only even when they created the site", async () => {
     { primaryGoal: { type: "event", value: "signup" } },
     { primaryGoal: null },
     { savedSegments: [] },
+    { chartNotes: [] },
     { urlMasks: "/orders/:id" },
   ]) {
     expect((await patch(change)).status).toBe(403);
@@ -214,6 +215,47 @@ it("rejects duplicate names or filter lists, invalid filters and saved dates", a
     [{ ...segment, filters: [{ ...email, value: "bad\0value" }] }],
   ]) {
     expect((await patch({ savedSegments })).status).toBe(400);
+  }
+  expect(mocks.update).not.toHaveBeenCalled();
+});
+
+it("shares chart notes with viewers and lets editors replace the current list", async () => {
+  const date = "2024-02-29";
+  const note = { date, text: "Pricing launch" };
+  teamMember("viewer");
+  mocks.findByID.mockResolvedValueOnce({ ...site, chartNotes: [note] });
+  const response = await GET(new NextRequest(url), ctx);
+  expect(await response.json()).toMatchObject({ chartNotes: [note] });
+
+  teamMember("admin");
+  const data = { chartNotes: [note, { date, text: " Newsletter " }] };
+  expect((await patch(data, "old")).status).toBe(412);
+  expect(mocks.update).not.toHaveBeenCalled();
+  expect((await patch(data, site.updatedAt)).status).toBe(200);
+  expect(mocks.update).toHaveBeenCalledWith(
+    expect.objectContaining({
+      id: String(site.id),
+      data: { chartNotes: [note, { date, text: "Newsletter" }] },
+      overrideAccess: false,
+    }),
+  );
+  expect((await patch({ chartNotes: [] })).status).toBe(200);
+  expect(mocks.update.mock.lastCall?.[0].data).toEqual({ chartNotes: [] });
+});
+
+it("rejects malformed, duplicate or excessive chart notes", async () => {
+  const note = { date: "2026-02-28", text: "Launch" };
+  for (const chartNotes of [
+    [{ ...note, date: "2026-02-29" }],
+    [{ ...note, date: "2026-02-28T00:00:00Z" }],
+    [{ ...note, text: "  " }],
+    [{ ...note, text: "bad\0value" }],
+    [{ ...note, text: "a".repeat(201) }],
+    [{ ...note, websiteId: 2 }],
+    [note, { ...note, text: " Launch " }],
+    Array.from({ length: 101 }, (_, i) => ({ ...note, text: String(i) })),
+  ]) {
+    expect((await patch({ chartNotes })).status).toBe(400);
   }
   expect(mocks.update).not.toHaveBeenCalled();
 });

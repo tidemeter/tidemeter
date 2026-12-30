@@ -136,6 +136,34 @@ const databases = [
 
 for (const { type, url } of databases) {
   it.skipIf(!url)(
+    `${type} aligns chart dates with UTC days, Mondays and month starts`,
+    async () => {
+      const repo = await createAnalyticsRepository(
+        type === "postgresql" ? { type, url } : { type, clickhouseUrl: url },
+      );
+      const websiteId = randomUUID();
+      const timestamp = new Date("2026-03-01T00:15:00Z");
+      try {
+        await repo.insertEvents([
+          event(0, "/", { websiteId, timestamp, sessionId: randomUUID() }),
+        ]);
+        const query = {
+          websiteId,
+          dateRange: { from: timestamp, to: timestamp },
+        };
+        for (const interval of ["hour", "day", "week", "month"] as const) {
+          const { data } = await repo.getTimeSeries(query, interval);
+          expect(data[0].date.slice(0, 10)).toBe(
+            interval === "week" ? "2026-02-23" : "2026-03-01",
+          );
+        }
+      } finally {
+        await repo.close();
+      }
+    },
+  );
+
+  it.skipIf(!url)(
     `${type} counts exact goal matches within the site's alert window`,
     async () => {
       const repo = await createAnalyticsRepository(

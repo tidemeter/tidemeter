@@ -188,6 +188,12 @@ export interface Website {
         }[];
       }[]
     | null;
+  chartNotes?:
+    | {
+        date: string;
+        text: string;
+      }[]
+    | null;
   /**
    * IANA timezone (e.g. America/New_York)
    */
@@ -442,6 +448,7 @@ export interface WebsitesSelect<T extends boolean = true> {
   allowedEventProperties?: T;
   primaryGoal?: T;
   savedSegments?: T;
+  chartNotes?: T;
   timezone?: T;
   isActive?: T;
   publicId?: T;

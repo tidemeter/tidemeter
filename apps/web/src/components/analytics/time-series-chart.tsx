@@ -10,26 +10,54 @@ import {
   XAxis,
   YAxis,
   CartesianGrid,
+  ReferenceLine,
   Tooltip,
 } from "recharts";
 import { Card } from "@tidemeter/ui";
-
-interface TimeSeriesPoint {
-  date: string;
-  visitors: number;
-  pageviews: number;
-  sessions: number;
-}
+import type { TimeInterval, TimeSeriesPoint } from "@tidemeter/analytics";
+import type { ChartNote } from "@/lib/chart-notes";
 
 interface TimeSeriesChartProps {
   data: TimeSeriesPoint[];
   previousData?: TimeSeriesPoint[];
   isLoading: boolean;
+  interval?: TimeInterval;
+  notes?: ChartNote[];
+  children?: React.ReactNode;
 }
 
 function formatDate(dateStr: string): string {
-  const date = new Date(dateStr);
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return new Date(dateStr.slice(0, 10)).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+// Both databases return only buckets with traffic. Keep the original axis
+// values and comparison positions, even when a note falls on an empty day.
+export function noteMarkers(
+  data: TimeSeriesPoint[],
+  interval: TimeInterval,
+  notes: ChartNote[],
+) {
+  const markers = new Map<string, ChartNote[]>();
+  for (const note of notes) {
+    let start = note.date;
+    if (interval === "week") {
+      const monday = new Date(note.date);
+      monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+      start = monday.toISOString().slice(0, 10);
+    } else if (interval === "month") {
+      start = note.date.slice(0, 7) + "-01";
+    }
+    // A date-only note marks the first visible hour when zoomed into a day.
+    const point = data.find(({ date }) => date.startsWith(start));
+    if (point) {
+      markers.set(point.date, [...(markers.get(point.date) ?? []), note]);
+    }
+  }
+  return markers;
 }
 
 function ChartSkeleton() {
@@ -53,41 +81,34 @@ function ChartSkeleton() {
   );
 }
 
-interface ComparisonTooltipProps {
-  active?: boolean;
-  label?: string;
-  payload?: Array<{ payload?: Record<string, unknown> }>;
+interface ChartPoint extends TimeSeriesPoint {
+  prevVisitors?: number;
+  prevPageviews?: number;
+  prevDate?: string;
+  notes?: ChartNote[];
 }
 
-function ComparisonTooltip({
-  active,
-  payload,
-  label,
-}: ComparisonTooltipProps) {
-  if (!active || !payload?.length) return null;
-  const data = payload[0]?.payload as
-    | {
-        visitors?: number;
-        pageviews?: number;
-        prevVisitors?: number | null;
-        prevPageviews?: number | null;
-        prevDate?: string;
-      }
-    | undefined;
-  if (!data) return null;
+interface ChartTooltipProps {
+  active?: boolean;
+  payload?: Array<{ payload?: ChartPoint }>;
+}
+
+function ChartTooltip({ active, payload }: ChartTooltipProps) {
+  const data = payload?.[0]?.payload;
+  if (!active || !data) return null;
 
   return (
     <div className="rounded-xl border border-gray-200 bg-white px-3 py-2 text-[13px] shadow-lg dark:border-gray-700 dark:bg-gray-900">
       <p className="mb-1 font-semibold text-gray-900 dark:text-white">
-        {label ? formatDate(label) : null}
+        {formatDate(data.date)}
       </p>
-      <p className="text-primary-500">
+      <p className="text-primary-600 dark:text-primary-400">
         Visitors: {data.visitors}
         {data.prevVisitors != null && (
           <span className="opacity-50"> vs {data.prevVisitors}</span>
         )}
       </p>
-      <p className="text-violet-500">
+      <p className="text-violet-600 dark:text-violet-400">
         Pageviews: {data.pageviews}
         {data.prevPageviews != null && (
           <span className="opacity-50"> vs {data.prevPageviews}</span>
@@ -96,6 +117,22 @@ function ComparisonTooltip({
       {data.prevDate && (
         <p className="mt-1 text-xs text-gray-400">
           Previous: {formatDate(data.prevDate)}
+        </p>
+      )}
+      {data.notes?.slice(0, 2).map((note) => (
+        <p
+          key={note.date + note.text}
+          className="mt-1 max-w-56 whitespace-normal wrap-anywhere"
+        >
+          <span className="font-medium text-amber-700 dark:text-amber-400">
+            {formatDate(note.date)}
+          </span>{" "}
+          {note.text}
+        </p>
+      ))}
+      {data.notes && data.notes.length > 2 && (
+        <p className="mt-1 text-xs text-gray-500">
+          +{data.notes.length - 2} more
         </p>
       )}
     </div>
@@ -108,6 +145,9 @@ export function TimeSeriesChart({
   data,
   previousData,
   isLoading,
+  interval = "day",
+  notes = [],
+  children,
 }: TimeSeriesChartProps) {
   const [mounted, setMounted] = useState(false);
   const [chartStyle, setChartStyle] = useState<ChartStyle>(() => {
@@ -134,8 +174,8 @@ export function TimeSeriesChart({
 
   if (data.length === 0) {
     return (
-      <Card className="flex h-80 items-center justify-center">
-        <div className="text-center">
+      <Card className="p-6">
+        <div className="flex h-68 flex-col items-center justify-center">
           <svg
             className="mx-auto h-10 w-10 text-gray-300 dark:text-gray-600"
             fill="none"
@@ -153,15 +193,32 @@ export function TimeSeriesChart({
             No data yet
           </p>
         </div>
+        {children}
       </Card>
     );
   }
 
   const hasPrevious = previousData && previousData.length > 0;
+  const markers = noteMarkers(data, interval, notes);
+  const lines = Array.from(markers.keys(), (date) => (
+    <ReferenceLine
+      key={date}
+      x={date}
+      stroke="#f59e0b"
+      strokeDasharray="4 4"
+      label={{
+        value: "◆",
+        position: "insideTop",
+        style: { fill: "#f59e0b" },
+        offset: 0,
+      }}
+    />
+  ));
 
   // Merge previous period data by index so both periods align on the same x-axis
-  const chartData = data.map((point, i) => ({
+  const chartData: ChartPoint[] = data.map((point, i) => ({
     ...point,
+    notes: markers.get(point.date),
     ...(hasPrevious && previousData[i]
       ? {
           prevVisitors: previousData[i].visitors,
@@ -170,20 +227,6 @@ export function TimeSeriesChart({
         }
       : {}),
   }));
-
-  const tooltipConfig = hasPrevious
-    ? { content: <ComparisonTooltip /> }
-    : {
-        contentStyle: {
-          backgroundColor: "var(--tooltip-bg, #fff)",
-          border: "1px solid var(--tooltip-border, #e5e7eb)",
-          borderRadius: "0.75rem",
-          fontSize: "0.8125rem",
-          boxShadow: "0 4px 12px -1px rgb(0 0 0 / 0.1)",
-          padding: "8px 12px",
-        },
-        labelFormatter: formatDate,
-      };
 
   const xAxisProps = {
     dataKey: "date" as const,
@@ -284,7 +327,8 @@ export function TimeSeriesChart({
             <CartesianGrid {...gridProps} />
             <XAxis {...xAxisProps} />
             <YAxis {...yAxisProps} />
-            <Tooltip {...tooltipConfig} />
+            <Tooltip content={<ChartTooltip />} />
+            {lines}
             <Area
               type="monotone"
               dataKey="visitors"
@@ -347,7 +391,8 @@ export function TimeSeriesChart({
             <CartesianGrid {...gridProps} />
             <XAxis {...xAxisProps} />
             <YAxis {...yAxisProps} />
-            <Tooltip {...tooltipConfig} />
+            <Tooltip content={<ChartTooltip />} />
+            {lines}
             <Bar
               dataKey="visitors"
               fill="url(#visitorsBarGrad)"
@@ -365,6 +410,7 @@ export function TimeSeriesChart({
           </BarChart>
         </ResponsiveContainer>
       )}
+      {children}
     </Card>
   );
 }
