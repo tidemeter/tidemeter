@@ -24,6 +24,7 @@ The [demo](https://demo.tidemeter.com) opens **Demo Website** without signing in
 
 - Check the live visitor count and compare **website traffic** by channel, page, referrer, device or any of the five UTM tags.
 - Measure **goal conversions** by channel, source, campaign and entry page using an existing event or success page.
+- Subscribe to **weekly email reports** and get notified when visitors reach selected goals.
 - Save **segments** for your website and reuse them across traffic, goals, funnels, journeys and retention.
 - Build **conversion funnels** from pageviews and custom events. Open the visits where people reached a step or dropped off.
 - Follow **user journeys** one session at a time or measure retention for identified accounts by day, week, or month.
@@ -269,9 +270,11 @@ Set `GEOIP_DB_PATH=./data/GeoLite2-City.mmdb` in `apps/web/.env` before starting
 <details>
 <summary>Admin accounts and email delivery</summary>
 
-An existing admin can create users at `/admin`. You can change your password at `/admin/account`. Without an email provider, Payload writes outgoing messages to the server logs.
+An existing admin can create users at `/admin`. You can change your password at `/admin/account`. Without an email provider, Payload logs account emails and TideMeter keeps reports disabled.
 
-For password resets, set `RESEND_API_KEY` to use Resend or configure `SMTP_HOST` for SMTP. Resend takes precedence when both are set.
+For password resets and optional reports, set `RESEND_API_KEY` to use Resend or configure `SMTP_HOST` for SMTP. Resend takes precedence when both are set. Set `SMTP_FROM_ADDRESS` to a sender your provider accepts and restart the app.
+
+Open **Website Settings → Reports** to subscribe your account email. Both options start off. Weekly reports compare traffic, sources and the site's primary goal with the previous week on Mondays at 08:00 UTC. Goal notifications group matches for up to five events or exact page paths into one email about every five minutes. To unsubscribe, uncheck the weekly report, remove all goals and save.
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
@@ -387,7 +390,9 @@ Website with t.js
        v
 Next.js app (dashboard, admin, REST API)
        |
-       +-- Payload CMS ---------> PostgreSQL (users, teams, websites)
+       +-- Payload CMS ---------> PostgreSQL (users, teams, websites, subscriptions)
+       |
+       +-- Optional reports ----> Resend or SMTP
        |
        +-- /api/collect --------> Event buffer
                                        |

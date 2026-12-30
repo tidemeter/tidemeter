@@ -123,7 +123,11 @@ docker compose pull tidemeter
 docker compose up -d --wait
 ```
 
-For ClickHouse, GeoIP, or email delivery, see the [configuration reference](https://tidemeter.com/docs/configuration). The [deployment guide](https://tidemeter.com/docs/deployment) includes reverse proxy examples.
+For optional email delivery, configure Resend (`RESEND_API_KEY`) or SMTP and set `SMTP_FROM_ADDRESS`. In the Compose example above, add those variables under `services.tidemeter.environment` in `compose.yaml`. For `docker run`, add them to `tidemeter.env`. Recreate the app container to apply changes.
+
+Users can then opt in to weekly reports and goal notifications in **Website Settings → Reports**. Without a provider, reports stay disabled.
+
+For ClickHouse, GeoIP and email settings, see the [configuration reference](https://tidemeter.com/docs/configuration). The [deployment guide](https://tidemeter.com/docs/deployment) includes reverse proxy examples.
 
 ## Support and license
 

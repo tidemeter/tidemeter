@@ -136,6 +136,45 @@ const databases = [
 
 for (const { type, url } of databases) {
   it.skipIf(!url)(
+    `${type} counts exact goal matches within the site's alert window`,
+    async () => {
+      const repo = await createAnalyticsRepository(
+        type === "postgresql" ? { type, url } : { type, clickhouseUrl: url },
+      );
+      const websiteId = randomUUID();
+      const visit = { websiteId, sessionId: randomUUID() };
+      const lead = { ...visit, eventName: "lead's_form" };
+      try {
+        await repo.insertEvents([
+          event(0, "/", visit),
+          event(0.124, "/thanks", lead),
+          event(0.125, "/thanks", lead),
+          event(0.25, "/thanks", lead),
+          event(0.375, "/thanks/extra", { websiteId, sessionId: randomUUID() }),
+          event(0.5, "/thanks", { websiteId, sessionId: randomUUID() }),
+          event(0.501, "/thanks", visit),
+          event(0.25, "/thanks", {
+            websiteId: randomUUID(),
+            sessionId: randomUUID(),
+          }),
+        ]);
+        const counts = await repo.countGoalCompletions(
+          websiteId,
+          { from: new Date(start + 125), to: new Date(start + 500) },
+          [
+            { type: "event", value: lead.eventName },
+            { type: "event", value: "missing" },
+            { type: "page", value: "/thanks" },
+          ],
+        );
+        expect(counts).toEqual([2, 0, 1]);
+      } finally {
+        await repo.close();
+      }
+    },
+  );
+
+  it.skipIf(!url)(
     `${type} attributes traffic, goals and event properties to the entry channel`,
     async () => {
       const repo = await createAnalyticsRepository(

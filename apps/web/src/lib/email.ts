@@ -1,6 +1,13 @@
 import { nodemailerAdapter } from "@payloadcms/email-nodemailer";
 import { resendAdapter } from "@payloadcms/email-resend";
 
+// Never send reports to Payload's fallback console transport.
+export function emailConfigured() {
+  return Boolean(
+    process.env.RESEND_API_KEY?.trim() || process.env.SMTP_HOST?.trim(),
+  );
+}
+
 /**
  * Builds the Payload email adapter from environment variables.
  *
@@ -16,7 +23,7 @@ export function buildEmailAdapter() {
   const fromAddress = process.env.SMTP_FROM_ADDRESS ?? "no-reply@localhost";
   const fromName = process.env.SMTP_FROM_NAME ?? "TideMeter";
 
-  const resendKey = process.env.RESEND_API_KEY;
+  const resendKey = process.env.RESEND_API_KEY?.trim();
   if (resendKey) {
     return resendAdapter({
       defaultFromAddress: fromAddress,
@@ -25,7 +32,7 @@ export function buildEmailAdapter() {
     });
   }
 
-  const host = process.env.SMTP_HOST;
+  const host = process.env.SMTP_HOST?.trim();
   if (!host) return undefined;
 
   const port = Number(process.env.SMTP_PORT ?? 587);

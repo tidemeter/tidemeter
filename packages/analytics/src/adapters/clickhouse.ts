@@ -21,6 +21,7 @@ import type {
   JourneyStep,
   FunnelQuery,
   FunnelResult,
+  GoalDefinition,
   GoalQuery,
   GoalProperty,
   GoalOptions,
@@ -71,6 +72,13 @@ function rangeParams(websiteId: string, dateRange: DateRange) {
 // at the exact millisecond so adjacent reporting periods cannot overlap.
 const eventRange = `e.timestamp BETWEEN {from:DateTime} AND {to:DateTime}
   AND toInt64(e.timestamp) * 1000 + e.millisecond BETWEEN {fromMillis:Int64} AND {toMillis:Int64}`;
+
+function goalMatch(goal: GoalDefinition, parameter = "goal") {
+  const value = `{${parameter}:String}`;
+  return goal.type === "event"
+    ? `e.event_name = ${value}`
+    : `e.event_name = 'pageview' AND e.url_path = ${value}`;
+}
 
 const sessionSource = `multiIf(
   utm_source != '', utm_source,
@@ -505,11 +513,33 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     return buildGoalOptions(await result.json<GoalOptionRow>());
   }
 
+  async countGoalCompletions(
+    websiteId: string,
+    dateRange: DateRange,
+    goals: GoalDefinition[],
+  ): Promise<number[]> {
+    if (!goals.length) return [];
+    const params: Record<string, string> = {};
+    const counts = goals.map((goal, i) => {
+      const key = `goal_${i}`;
+      params[key] = goal.value;
+      return `countIf(${goalMatch(goal, key)})`;
+    });
+    const result = await this.client.query({
+      query: `
+        SELECT [${counts.join(", ")}] AS counts
+        FROM page_events AS e
+        WHERE e.website_id = {websiteId:UUID} AND ${eventRange}
+      `,
+      query_params: { ...rangeParams(websiteId, dateRange), ...params },
+      format: "JSONEachRow",
+    });
+    const [row] = await result.json<{ counts: string[] }>();
+    return row.counts.map(Number);
+  }
+
   async getGoalReport(query: GoalQuery): Promise<GoalResult> {
-    const match =
-      query.goal.type === "event"
-        ? "e.event_name = {goal:String}"
-        : "e.event_name = 'pageview' AND e.url_path = {goal:String}";
+    const match = goalMatch(query.goal);
     // Only the qualifying pageview needs to satisfy the dashboard filters.
     const scope = this.reportScope(query, `${eventRange} AND ${match}`);
 

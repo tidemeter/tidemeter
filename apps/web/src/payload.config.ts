@@ -7,6 +7,7 @@ import { runMigrations, runClickHouseMigrations } from "@tidemeter/analytics";
 import { buildEmailAdapter } from "./lib/email";
 import { isDemoMode } from "./lib/demo";
 import { startAnalyticsExpiry } from "./lib/analytics-expiry";
+import { startReports } from "./lib/reports/worker";
 import { trafficExclusions } from "./lib/ingestion/ip";
 import { getSessionSaltSecret, privacyRules } from "./lib/ingestion/privacy";
 import { Users } from "./payload/collections/users";
@@ -15,6 +16,7 @@ import { Teams } from "./payload/collections/teams";
 import { TeamMembers } from "./payload/collections/team-members";
 import { ApiKeys } from "./payload/collections/api-keys";
 import { Funnels } from "./payload/collections/funnels";
+import { ReportSubscriptions } from "./payload/collections/report-subscriptions";
 import { migrations } from "./migrations";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -46,7 +48,15 @@ export default buildConfig({
     },
   },
 
-  collections: [Users, Websites, Teams, TeamMembers, ApiKeys, Funnels],
+  collections: [
+    Users,
+    Websites,
+    Teams,
+    TeamMembers,
+    ApiKeys,
+    Funnels,
+    ReportSubscriptions,
+  ],
 
   editor: lexicalEditor(),
 
@@ -145,6 +155,7 @@ export default buildConfig({
       }
     } else {
       startAnalyticsExpiry();
+      startReports(payload);
     }
   },
 

@@ -3,6 +3,7 @@ import type { User } from "@/payload-types";
 
 export const DEMO_EMAIL = "demo@demo.com";
 export const DEMO_DOMAIN = "demo.example.com";
+export const DEMO_PRIMARY_GOAL = { type: "event", value: "signup" } as const;
 
 export function isDemoMode() {
   return process.env.DEMO_MODE === "true";

@@ -11,6 +11,8 @@ import {
   Button,
   Spinner,
 } from "@tidemeter/ui";
+import type { ReportSettings } from "@/lib/reports/settings";
+import { ReportSettingsForm } from "./report-settings";
 import { TrackingCode } from "./tracking-code";
 import {
   WebsitePrivacyFields,
@@ -23,6 +25,7 @@ interface WebsiteSettingsProps {
   publicId: string;
   isReadOnly: boolean;
   isDemo: boolean;
+  reports?: ReportSettings | null;
 }
 
 interface WebsiteData extends Partial<PrivacySettings> {
@@ -53,6 +56,7 @@ export function WebsiteSettings({
   publicId,
   isReadOnly: readOnly,
   isDemo,
+  reports,
 }: WebsiteSettingsProps) {
   const router = useRouter();
   const isReadOnly = isDemo || readOnly;
@@ -244,7 +248,7 @@ export function WebsiteSettings({
             {isDemo
               ? "Read-only demo. Privacy rules, IP addresses and the sharing link are examples."
               : isReadOnly
-                ? "Website settings are read-only."
+                ? "Shared website settings are read-only."
                 : "Configure tracking for this website"}
           </p>
         </div>
@@ -321,6 +325,15 @@ export function WebsiteSettings({
       </Card>
 
       <TrackingCode publicId={publicId} origin={origin} isDemo={isDemo} />
+
+      {reports && (
+        <ReportSettingsForm
+          key={publicId}
+          publicId={publicId}
+          initial={reports}
+          isDemo={isDemo}
+        />
+      )}
 
       {/* Public sharing */}
       <Card>

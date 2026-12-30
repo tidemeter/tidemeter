@@ -11,6 +11,17 @@ export const Users: CollectionConfig = {
     useAsTitle: "email",
     defaultColumns: ["email", "displayName", "roles"],
   },
+  hooks: {
+    beforeDelete: [
+      async ({ id, req }) => {
+        await req.payload.db.deleteMany({
+          collection: "report-subscriptions",
+          where: { user: { equals: id } },
+          req,
+        });
+      },
+    ],
+  },
   fields: [
     {
       name: "displayName",

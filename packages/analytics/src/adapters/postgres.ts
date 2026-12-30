@@ -42,6 +42,7 @@ import type {
   VisitorProfileResult,
   FunnelQuery,
   FunnelResult,
+  GoalDefinition,
   GoalQuery,
   GoalProperty,
   GoalOptions,
@@ -188,6 +189,15 @@ function sessionColumns(domain = "") {
     channel: sql<string>`CASE ${sql.join(rules, sql` `)}
       WHEN ${source} <> '' THEN 'Referral' ELSE 'Direct / unknown' END`,
   };
+}
+
+function goalMatch(goal: GoalDefinition) {
+  return goal.type === "event"
+    ? eq(pageEvents.eventName, goal.value)
+    : and(
+        eq(pageEvents.eventName, "pageview"),
+        eq(pageEvents.urlPath, goal.value),
+      );
 }
 
 function filtersFor(
@@ -495,16 +505,26 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     return buildGoalOptions(rows);
   }
 
+  async countGoalCompletions(
+    websiteId: string,
+    dateRange: DateRange,
+    goals: GoalDefinition[],
+  ): Promise<number[]> {
+    if (!goals.length) return [];
+    const counts = goals.map(
+      (goal) => sql`count(*) FILTER (WHERE ${goalMatch(goal)})`,
+    );
+    const [row] = await this.db.execute<{ counts: string[] }>(sql`
+      SELECT ARRAY[${sql.join(counts, sql`, `)}] AS counts
+      FROM ${pageEvents}
+      WHERE ${this.eventRange({ websiteId, dateRange })}
+    `);
+    return row.counts.map(Number);
+  }
+
   async getGoalReport(query: GoalQuery): Promise<GoalResult> {
-    const { goal } = query;
     const columns = sessionColumns(query.domain);
-    const match =
-      goal.type === "event"
-        ? eq(pageEvents.eventName, goal.value)
-        : and(
-            eq(pageEvents.eventName, "pageview"),
-            eq(pageEvents.urlPath, goal.value),
-          );
+    const match = goalMatch(query.goal);
 
     // Qualify visits by matching pageviews without filtering away later goals.
     // Entry attribution uses the complete session even if it began before the range.

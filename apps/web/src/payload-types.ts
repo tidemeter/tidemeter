@@ -73,6 +73,7 @@ export interface Config {
     'team-members': TeamMember;
     'api-keys': ApiKey;
     funnels: Funnel;
+    'report-subscriptions': ReportSubscription;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -86,6 +87,7 @@ export interface Config {
     'team-members': TeamMembersSelect<false> | TeamMembersSelect<true>;
     'api-keys': ApiKeysSelect<false> | ApiKeysSelect<true>;
     funnels: FunnelsSelect<false> | FunnelsSelect<true>;
+    'report-subscriptions': ReportSubscriptionsSelect<false> | ReportSubscriptionsSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -291,6 +293,28 @@ export interface Funnel {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "report-subscriptions".
+ */
+export interface ReportSubscription {
+  id: number;
+  user: number | User;
+  website: number | Website;
+  weeklyAt?: string | null;
+  alertsThrough?: string | null;
+  goals:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
 export interface PayloadKv {
@@ -480,6 +504,19 @@ export interface FunnelsSelect<T extends boolean = true> {
         id?: T;
       };
   createdBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "report-subscriptions_select".
+ */
+export interface ReportSubscriptionsSelect<T extends boolean = true> {
+  user?: T;
+  website?: T;
+  weeklyAt?: T;
+  alertsThrough?: T;
+  goals?: T;
   updatedAt?: T;
   createdAt?: T;
 }

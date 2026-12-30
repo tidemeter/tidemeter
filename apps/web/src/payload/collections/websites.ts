@@ -438,6 +438,11 @@ export const Websites: CollectionConfig = {
         const where = { website: { equals: id } };
         await req.payload.db.deleteMany({ collection: "funnels", where, req });
         await req.payload.db.deleteMany({ collection: "api-keys", where, req });
+        await req.payload.db.deleteMany({
+          collection: "report-subscriptions",
+          where,
+          req,
+        });
       },
     ],
     // Drop the collect endpoint's resolution cache so domain/active changes

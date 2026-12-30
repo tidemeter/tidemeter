@@ -359,6 +359,12 @@ export interface AnalyticsRepository {
   ): Promise<BreakdownResult>;
   getActiveVisitors(websiteId: string, minutes?: number): Promise<number>;
   getGoalOptions(query: StatsQuery): Promise<GoalOptions>;
+  /** Counts in goal order, even when the visit's pageview predates the alert window. */
+  countGoalCompletions(
+    websiteId: string,
+    dateRange: DateRange,
+    goals: GoalDefinition[],
+  ): Promise<number[]>;
   getGoalReport(query: GoalQuery): Promise<GoalResult>;
   getGoalProperties(query: GoalQuery, allowed: string[]): Promise<GoalProperty[]>;
 

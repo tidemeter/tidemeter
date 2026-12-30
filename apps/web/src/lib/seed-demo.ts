@@ -18,6 +18,7 @@ import type { SavedSegment } from "./segments";
 import {
   DEMO_DOMAIN,
   DEMO_EMAIL,
+  DEMO_PRIMARY_GOAL,
   findDemoUser,
   findDemoWebsite,
   getDemoDatabaseUrl,
@@ -373,7 +374,7 @@ export async function seedDemoData(payload: Payload): Promise<void> {
       },
     }));
 
-  const primaryGoal = { type: "event", value: "signup" } as const;
+  const primaryGoal = DEMO_PRIMARY_GOAL;
   const savedSegments: SavedSegment[] = [
     {
       name: "Mobile email visits to pricing",

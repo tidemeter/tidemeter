@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { Websites } from "@/payload/collections/websites";
 
-it("removes only the deleted website's funnels and keys in the same transaction", async () => {
+it("removes only the deleted website's dependent records in the same transaction", async () => {
   const deleteMany = vi.fn();
   const req = { payload: { db: { deleteMany } } };
   const beforeDelete = Websites.hooks?.beforeDelete?.[0];
@@ -10,7 +10,12 @@ it("removes only the deleted website's funnels and keys in the same transaction"
   await beforeDelete({ id: 42, req } as never);
 
   const where = { website: { equals: 42 } };
-  expect(deleteMany).toHaveBeenCalledTimes(2);
+  expect(deleteMany).toHaveBeenCalledTimes(3);
+  expect(deleteMany).toHaveBeenCalledWith({
+    collection: "report-subscriptions",
+    where,
+    req,
+  });
   expect(deleteMany).toHaveBeenCalledWith({
     collection: "funnels",
     where,
