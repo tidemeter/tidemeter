@@ -2,9 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAnalyticsRepository } from "@/lib/analytics";
 import { requireWebsiteAccess } from "@/lib/auth";
 import { parseDateRange, parseFilters } from "@/lib/utils/date";
-import { getPayload } from "payload";
-import config from "@payload-config";
-import type { FunnelStepDefinition } from "@tidemeter/analytics";
+import { siteFunnels } from "@/lib/funnel-report";
+import { isWebsiteRowId } from "@/lib/validation";
 
 interface RouteParams {
   params: Promise<{ websiteId: string }>;
@@ -21,59 +20,31 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
   const searchParams = request.nextUrl.searchParams;
   const funnelId = searchParams.get("funnelId");
 
-  if (!funnelId) {
+  if (!funnelId || !isWebsiteRowId(funnelId)) {
     return NextResponse.json(
-      { error: "funnelId is required" },
+      { error: "A valid funnelId is required" },
       { status: 400 },
     );
   }
 
   const dateRange = parseDateRange(searchParams);
+  if (!(dateRange.from <= dateRange.to)) {
+    return NextResponse.json({ error: "Invalid date range" }, { status: 400 });
+  }
   const filters = parseFilters(searchParams);
 
   try {
-    const payload = await getPayload({ config });
-
-    // Fetch funnel definition
-    const funnel = await payload.findByID({
-      collection: "funnels",
-      id: funnelId,
-      depth: 0,
-    });
-
+    const [funnel] = await siteFunnels(websiteId, funnelId);
     if (!funnel) {
       return NextResponse.json({ error: "Funnel not found" }, { status: 404 });
     }
-
-    // Verify funnel belongs to this website
-    if (String(funnel.website) !== websiteId) {
-      return NextResponse.json(
-        { error: "Funnel does not belong to this website" },
-        { status: 403 },
-      );
-    }
-
-    const steps = (
-      funnel.steps as Array<{
-        name: string;
-        matchType: string;
-        matchOperator: string;
-        matchValue: string;
-      }>
-    ).map(
-      (s): FunnelStepDefinition => ({
-        name: s.name,
-        matchType: s.matchType as "url_path" | "event_name",
-        matchOperator: s.matchOperator as "equals" | "contains" | "starts_with",
-        matchValue: s.matchValue,
-      }),
-    );
 
     const repo = await getAnalyticsRepository();
     const result = await repo.getFunnelResult({
       websiteId,
       dateRange,
-      steps,
+      domain: auth.domain,
+      steps: funnel.steps,
       filters,
     });
 

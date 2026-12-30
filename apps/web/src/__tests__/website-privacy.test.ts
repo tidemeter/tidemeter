@@ -29,6 +29,7 @@ vi.mock("@/lib/analytics", () => ({
 
 const site = {
   id: 1,
+  updatedAt: "2026-01-02T00:00:00Z",
   domain: "example.com",
   createdBy: 8,
   excludedIps: "203.0.113.42\n2001:db8:1::/48",
@@ -36,11 +37,14 @@ const site = {
 const ctx = { params: Promise.resolve({ publicId: "first" }) };
 const url = "https://analytics.test/api/dashboard/websites/first";
 const headers = { "x-forwarded-for": "203.0.113.42:1234, 192.0.2.1" };
+const email = { property: "channel", operator: "eq", value: "Email" };
+const segment = { name: "Newsletter", filters: [email] };
 
-function patch(settings: Record<string, unknown>) {
+function patch(settings: Record<string, unknown>, revision?: string) {
   return PATCH(
     new NextRequest(url, {
       method: "PATCH",
+      headers: revision ? { "If-Match": `"${revision}"` } : undefined,
       body: JSON.stringify(settings),
     }),
     ctx,
@@ -64,6 +68,13 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   vi.resetAllMocks();
+});
+
+it("prevents an outdated dashboard from replacing another editor's segments", async () => {
+  const data = { savedSegments: [segment] };
+  expect((await patch(data, "2026-01-01T00:00:00Z")).status).toBe(412);
+  expect(mocks.update).not.toHaveBeenCalled();
+  expect((await patch(data, site.updatedAt)).status).toBe(200);
 });
 
 it("rejects invalid database text before writing website settings", async () => {
@@ -144,6 +155,7 @@ it("keeps team viewers read-only even when they created the site", async () => {
     { shareId: null },
     { primaryGoal: { type: "event", value: "signup" } },
     { primaryGoal: null },
+    { savedSegments: [] },
     { urlMasks: "/orders/:id" },
   ]) {
     expect((await patch(change)).status).toBe(403);
@@ -162,6 +174,48 @@ it("keeps team viewers read-only even when they created the site", async () => {
     canDeleteHistory: false,
   });
   expect(data).not.toHaveProperty("excludedIps");
+});
+
+it("shares website segments with viewers and lets admins save and clear them", async () => {
+  teamMember("viewer");
+  mocks.findByID.mockResolvedValueOnce({ ...site, savedSegments: [segment] });
+  const response = await GET(new NextRequest(url), ctx);
+  expect(await response.json()).toMatchObject({ savedSegments: [segment] });
+
+  teamMember("admin");
+  for (const savedSegments of [[segment], []]) {
+    expect((await patch({ savedSegments })).status).toBe(200);
+    expect(mocks.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: String(site.id),
+        data: { savedSegments },
+        overrideAccess: false,
+      }),
+    );
+  }
+});
+
+it("rejects duplicate names or filter lists, invalid filters and saved dates", async () => {
+  for (const savedSegments of [
+    [segment, { name: " newsletter ", filters: [{ ...email, value: "Paid" }] }],
+    [
+      segment,
+      {
+        name: "Email",
+        filters: [{ value: "Email", operator: "eq", property: "channel" }],
+      },
+    ],
+    [{ ...segment, name: "  " }],
+    [{ ...segment, from: "2026-01-01" }],
+    [{ ...segment, filters: [] }],
+    [{ ...segment, filters: Array(11).fill(email) }],
+    [{ ...segment, filters: [{ ...email, property: "unknown" }] }],
+    [{ ...segment, filters: [{ ...email, operator: "like" }] }],
+    [{ ...segment, filters: [{ ...email, value: "bad\0value" }] }],
+  ]) {
+    expect((await patch({ savedSegments })).status).toBe(400);
+  }
+  expect(mocks.update).not.toHaveBeenCalled();
 });
 
 it("allows a team admin to set, replace and clear the primary goal", async () => {

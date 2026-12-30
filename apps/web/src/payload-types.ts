@@ -176,6 +176,16 @@ export interface Website {
     type: 'event' | 'page';
     value: string;
   } | null;
+  savedSegments?:
+    | {
+        name: string;
+        filters: {
+          property: string;
+          operator: 'eq' | 'neq' | 'contains';
+          value: string;
+        }[];
+      }[]
+    | null;
   /**
    * IANA timezone (e.g. America/New_York)
    */
@@ -407,6 +417,7 @@ export interface WebsitesSelect<T extends boolean = true> {
   urlMasks?: T;
   allowedEventProperties?: T;
   primaryGoal?: T;
+  savedSegments?: T;
   timezone?: T;
   isActive?: T;
   publicId?: T;

@@ -1,17 +1,13 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
-import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import React, { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import Link from "next/link";
-import {
-  StatCard,
-  DateRangePicker,
-  Button,
-  cn,
-  type DateRange,
-} from "@tidemeter/ui";
+import { StatCard, DateRangePicker, Button, cn } from "@tidemeter/ui";
 import { TimeSeriesChart } from "./time-series-chart";
 import { BreakdownTabs } from "./breakdown-tabs";
+import type { ReportProps } from "@/lib/report";
+import { useReport } from "./use-report";
 import { FilterBar } from "./filter-bar";
 
 import { formatNumber, formatDuration } from "@/lib/utils/date";
@@ -23,12 +19,8 @@ import type {
   StatsFilter,
 } from "@tidemeter/analytics";
 
-interface AnalyticsOverviewProps {
-  websiteId: string;
-  websiteName: string;
-  dateRange: { from: string; to: string };
+interface AnalyticsOverviewProps extends ReportProps {
   activeVisitors: number | null;
-  filters: StatsFilter[];
   report:
     | ({ view: "traffic" } & TrafficData)
     | { view: "goals"; panel: React.ReactNode };
@@ -96,28 +88,16 @@ function ActiveVisitorsBadge({
   );
 }
 
-export function AnalyticsOverview({
-  websiteId,
-  websiteName,
-  dateRange,
-  report,
-  activeVisitors,
-  filters,
-}: AnalyticsOverviewProps) {
-  const router = useRouter();
+export function AnalyticsOverview(props: AnalyticsOverviewProps) {
+  const { websiteId, websiteName, report, activeVisitors, filters } = props;
+  const {
+    currentRange,
+    onDateChange,
+    filterBar,
+    href,
+    params: searchParams,
+  } = useReport(props);
   const pathname = usePathname();
-  const searchParams = useSearchParams();
-
-  const currentRange: DateRange = useMemo(
-    () => ({
-      from: new Date(dateRange.from),
-      to: new Date(dateRange.to),
-      label:
-        searchParams.get("label") ||
-        (searchParams.get("from") ? "Custom" : "Last 30 days"),
-    }),
-    [dateRange.from, dateRange.to, searchParams],
-  );
 
   function reportUrl(view: "traffic" | "goals") {
     const params = new URLSearchParams(searchParams);
@@ -129,16 +109,6 @@ export function AnalyticsOverview({
       params.delete("value");
     }
     return params.size ? `${pathname}?${params}` : pathname;
-  }
-
-  function updateReport(range: DateRange, nextFilters: StatsFilter[]) {
-    const params = new URLSearchParams(searchParams);
-    params.set("from", range.from.toISOString());
-    params.set("to", range.to.toISOString());
-    params.set("label", range.label);
-    if (nextFilters.length) params.set("filters", JSON.stringify(nextFilters));
-    else params.delete("filters");
-    router.push(`${pathname}?${params}`);
   }
 
   function handleFilterFromBreakdown(property: string, value: string) {
@@ -153,7 +123,7 @@ export function AnalyticsOverview({
       ...filters,
       { property, operator: "eq", value },
     ];
-    updateReport(currentRange, newFilters);
+    filterBar.onFiltersChange(newFilters);
   }
 
   return (
@@ -177,7 +147,7 @@ export function AnalyticsOverview({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <Link href={`/${websiteId}/visitors`}>
+          <Link href={href(`/${websiteId}/visitors`)}>
             <Button variant="secondary" size="sm">
               <svg
                 className="mr-1.5 h-4 w-4"
@@ -195,7 +165,7 @@ export function AnalyticsOverview({
               User Journeys
             </Button>
           </Link>
-          <Link href={`/${websiteId}/funnels`}>
+          <Link href={href(`/${websiteId}/funnels`)}>
             <Button variant="secondary" size="sm">
               <svg
                 className="mr-1.5 h-4 w-4"
@@ -213,7 +183,7 @@ export function AnalyticsOverview({
               Funnels
             </Button>
           </Link>
-          <Link href={`/${websiteId}/retention`}>
+          <Link href={href(`/${websiteId}/retention`)}>
             <Button variant="secondary" size="sm">
               <svg
                 className="mr-1.5 h-4 w-4"
@@ -231,10 +201,7 @@ export function AnalyticsOverview({
               Retention
             </Button>
           </Link>
-          <DateRangePicker
-            value={currentRange}
-            onChange={(range) => updateReport(range, filters)}
-          />
+          <DateRangePicker value={currentRange} onChange={onDateChange} />
         </div>
       </div>
 
@@ -263,10 +230,7 @@ export function AnalyticsOverview({
             );
           })}
         </nav>
-        <FilterBar
-          filters={filters}
-          onFiltersChange={(next) => updateReport(currentRange, next)}
-        />
+        <FilterBar {...filterBar} />
       </div>
       {report.view === "goals" ? (
         report.panel

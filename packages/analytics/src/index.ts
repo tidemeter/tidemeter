@@ -20,6 +20,7 @@ export type {
   GoalResult,
   GoalProperty,
   VisitorSummary,
+  VisitorSegment,
   VisitorListResult,
   VisitorSession,
   JourneyStep,

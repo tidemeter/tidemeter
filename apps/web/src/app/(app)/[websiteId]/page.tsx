@@ -3,16 +3,13 @@ import {
   requireWebsitePageAccess,
   type WebsitePageAccess,
 } from "@/lib/websites";
+import { reportProps, type ReportParams } from "@/lib/report";
 import { isDemoMode } from "@/lib/demo";
 import { getAnalyticsRepository } from "@/lib/analytics";
 import { goalSchema } from "@/lib/goal";
 import { getGoalComparison, getGoalOptions } from "@/lib/goal-report";
 import { GoalsDashboard } from "@/components/analytics/goals-dashboard";
-import {
-  getPreviousPeriod,
-  inferInterval,
-  parseFilters,
-} from "@/lib/utils/date";
+import { getPreviousPeriod, inferInterval } from "@/lib/utils/date";
 import { AnalyticsOverview } from "@/components/analytics/overview";
 import type {
   AnalyticsRepository,
@@ -22,14 +19,13 @@ import type {
 
 interface Props {
   params: Promise<{ websiteId: string }>;
-  searchParams: Promise<{
-    from?: string;
-    to?: string;
-    filters?: string;
-    view?: string;
-    type?: string;
-    value?: string;
-  }>;
+  searchParams: Promise<
+    ReportParams & {
+      view?: string;
+      type?: string;
+      value?: string;
+    }
+  >;
 }
 
 const BREAKDOWN_PROPERTIES: BreakdownProperty[] = [
@@ -52,14 +48,6 @@ const BREAKDOWN_PROPERTIES: BreakdownProperty[] = [
   "screen_size",
 ];
 
-function getDateRange(sp: { from?: string; to?: string }) {
-  const to = sp.to ? new Date(sp.to) : new Date();
-  const from = sp.from
-    ? new Date(sp.from)
-    : new Date(to.getTime() - 30 * 24 * 60 * 60 * 1000);
-  return { from, to };
-}
-
 export default async function WebsiteAnalyticsPage({
   params,
   searchParams,
@@ -71,18 +59,17 @@ export default async function WebsiteAnalyticsPage({
   // numeric id) and verifies the user may access this website.
   const access = await requireWebsitePageAccess(websiteParam);
   if (!access) notFound();
-  // Numeric id for analytics queries; public id for client-side links/APIs.
-  const { website, numericId: websiteId, publicId } = access;
-
-  const dateRange = getDateRange(sp);
-  if (!(dateRange.from <= dateRange.to)) notFound();
-  const filters = parseFilters(
-    new URLSearchParams({ filters: sp.filters ?? "" }),
-  );
+  const props = reportProps(access, sp);
+  const { dateRange, filters } = props;
   const repo = await getAnalyticsRepository();
-  const query = { websiteId, domain: website.domain, dateRange, filters };
+  const query = {
+    websiteId: access.numericId,
+    domain: access.website.domain,
+    dateRange,
+    filters,
+  };
   const [activeVisitors, report] = await Promise.all([
-    isDemoMode() ? null : repo.getActiveVisitors(websiteId),
+    isDemoMode() ? null : repo.getActiveVisitors(access.numericId),
     sp.view === "goals"
       ? getGoals(repo, query, access, sp)
       : getTraffic(repo, query),
@@ -90,14 +77,8 @@ export default async function WebsiteAnalyticsPage({
 
   return (
     <AnalyticsOverview
-      websiteId={publicId}
-      websiteName={website.name}
-      dateRange={{
-        from: dateRange.from.toISOString(),
-        to: dateRange.to.toISOString(),
-      }}
+      {...props}
       activeVisitors={activeVisitors}
-      filters={filters}
       report={report}
     />
   );

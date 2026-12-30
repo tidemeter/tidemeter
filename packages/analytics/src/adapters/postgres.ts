@@ -33,6 +33,7 @@ import type {
   BreakdownProperty,
   DateRange,
   VisitorListResult,
+  VisitorSegment,
   VisitorSummary,
   VisitorSession,
   JourneyStep,
@@ -50,7 +51,7 @@ import type {
 } from "../types.js";
 import { buildBreakdown } from "../breakdown.ts";
 import { channelRules } from "../channels.ts";
-import { buildFunnelResult } from "../funnel.ts";
+import { buildFunnelResult, matchesStep, selectFunnelVisit } from "../funnel.ts";
 import {
   buildGoalProperties,
   type GoalPropertyRow,
@@ -633,31 +634,76 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     };
   }
 
+  // Filters qualify whole visits. With no filters, a funnel can also start
+  // on a custom event in a visit that never recorded a pageview.
+  private eligibleVisits(query: StatsQuery) {
+    const where = query.filters?.length
+      ? this.pageviewWhere(query)
+      : this.eventRange(query);
+    return sql`SELECT session_id, visitor_id FROM ${pageEvents} WHERE ${where}`;
+  }
+
+  private journeyWhere(
+    websiteId: string,
+    dateRange: DateRange,
+    segment?: VisitorSegment,
+  ) {
+    // A matching event can belong to a visit that began before the range.
+    const visits =
+      segment?.filters?.length || segment?.funnel
+        ? this.eligibleVisits({ ...segment, websiteId, dateRange })
+        : null;
+    return and(
+      eq(sessions.websiteId, websiteId),
+      visits
+        ? sql`(${sessions.id}, ${sessions.visitorId}) IN (${visits})`
+        : and(
+            gte(sessions.startedAt, dateRange.from),
+            lte(sessions.startedAt, dateRange.to),
+          ),
+    );
+  }
+
   async getVisitors(
     websiteId: string,
     dateRange: DateRange,
     page: number,
     pageSize: number,
     search?: string,
+    segment?: VisitorSegment,
   ): Promise<VisitorListResult> {
     const offset = (page - 1) * pageSize;
 
-    const searchCondition = search
-      ? like(sessions.visitorId, `%${escapeLike(search)}%`)
-      : undefined;
+    let funnelCondition: SQL | undefined;
+    if (segment?.funnel) {
+      const { steps, step, outcome } = segment.funnel;
+      const levels = await this.funnelLevels({
+        ...segment,
+        websiteId,
+        dateRange,
+        steps,
+      });
+      const funnelVisitors: string[] = [];
+      for (const [visitorId, level] of levels) {
+        if (outcome === "reached" ? level >= step : level === step) {
+          funnelVisitors.push(visitorId);
+        }
+      }
+      // Bind the entire cohort once, even when it exceeds the parameter limit.
+      funnelCondition = sql`${sessions.visitorId} = ANY(${sql.param(funnelVisitors)}::text[])`;
+    }
+
+    const where = and(
+      this.journeyWhere(websiteId, dateRange, segment),
+      search ? like(sessions.visitorId, `%${escapeLike(search)}%`) : undefined,
+      funnelCondition,
+    );
 
     // Count total distinct visitors
     const totalResult = await this.db
       .select({ total: countDistinct(sessions.visitorId) })
       .from(sessions)
-      .where(
-        and(
-          eq(sessions.websiteId, websiteId),
-          gte(sessions.startedAt, dateRange.from),
-          lte(sessions.startedAt, dateRange.to),
-          searchCondition,
-        ),
-      );
+      .where(where);
     const total = Number(totalResult[0]?.total ?? 0);
 
     // Get paginated visitor summaries from sessions
@@ -695,16 +741,9 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         ),
       })
       .from(sessions)
-      .where(
-        and(
-          eq(sessions.websiteId, websiteId),
-          gte(sessions.startedAt, dateRange.from),
-          lte(sessions.startedAt, dateRange.to),
-          searchCondition,
-        ),
-      )
+      .where(where)
       .groupBy(sessions.visitorId)
-      .orderBy(desc(sql`MAX(${sessions.endedAt})`))
+      .orderBy(desc(sql`MAX(${sessions.endedAt})`), sessions.visitorId)
       .limit(pageSize)
       .offset(offset);
 
@@ -748,8 +787,12 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     visitorId: string,
     dateRange: DateRange,
     limit = 50,
+    segment?: VisitorSegment,
   ): Promise<VisitorSession[]> {
-    const { visitorIds } = await this.resolveIdentity(websiteId, visitorId);
+    // A funnel tracks daily visitor IDs independently, even for linked accounts.
+    const visitorIds = segment?.funnel
+      ? [visitorId]
+      : (await this.resolveIdentity(websiteId, visitorId)).visitorIds;
 
     // Fetch sessions
     const sessionRows = await this.db
@@ -757,14 +800,12 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
       .from(sessions)
       .where(
         and(
-          eq(sessions.websiteId, websiteId),
+          this.journeyWhere(websiteId, dateRange, segment),
           inArray(sessions.visitorId, visitorIds),
-          gte(sessions.startedAt, dateRange.from),
-          lte(sessions.startedAt, dateRange.to),
         ),
       )
       .orderBy(desc(sessions.startedAt))
-      .limit(limit);
+      .limit(segment?.funnel ? 50 : limit);
 
     if (sessionRows.length === 0) return [];
 
@@ -784,10 +825,11 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
       .where(
         and(
           eq(pageEvents.websiteId, websiteId),
+          inArray(pageEvents.visitorId, visitorIds),
           inArray(pageEvents.sessionId, sessionIds),
         ),
       )
-      .orderBy(asc(pageEvents.timestamp));
+      .orderBy(asc(pageEvents.timestamp), pageEvents.id);
 
     // Group events by session
     const eventsBySession = new Map<string, typeof allEvents>();
@@ -798,7 +840,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     }
 
     // Build result with journey steps
-    return sessionRows.map((sess) => {
+    const visits = sessionRows.map((sess) => {
       const events = eventsBySession.get(sess.id) ?? [];
 
       const steps: JourneyStep[] = events.map((ev, i) => {
@@ -840,12 +882,16 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         steps,
       };
     });
+    return segment?.funnel
+      ? selectFunnelVisit(visits, dateRange, segment.funnel)
+      : visits;
   }
 
   async getVisitorProfile(
     websiteId: string,
     visitorId: string,
     dateRange: DateRange,
+    segment?: VisitorSegment,
   ): Promise<VisitorProfileResult | null> {
     const { visitorIds, userId } = await this.resolveIdentity(
       websiteId,
@@ -983,6 +1029,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
       visitorId,
       dateRange,
       20,
+      segment,
     );
 
     return { visitor, devices, recentSessions, activityHeatmap };
@@ -990,11 +1037,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
 
   // ── Funnel Analysis ───────────────────────────────────────────────
 
-  async getFunnelResult(query: FunnelQuery): Promise<FunnelResult> {
-    const { websiteId, dateRange, steps, filters } = query;
-
-    if (steps.length < 2) return buildFunnelResult([], []);
-
+  private async funnelLevels(query: FunnelQuery) {
     const events = await this.db
       .select({
         visitorId: pageEvents.visitorId,
@@ -1002,25 +1045,45 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         urlPath: pageEvents.urlPath,
       })
       .from(pageEvents)
-      .where(
+      // History expiry can leave events after their session is gone. Count
+      // only visits that can still be opened from User Journeys.
+      .innerJoin(
+        sessions,
         and(
-          eq(pageEvents.websiteId, websiteId),
-          gte(pageEvents.timestamp, dateRange.from),
-          lte(pageEvents.timestamp, dateRange.to),
-          ...filtersFor(eventColumns, filters),
+          eq(sessions.id, pageEvents.sessionId),
+          eq(sessions.websiteId, pageEvents.websiteId),
+          eq(sessions.visitorId, pageEvents.visitorId),
         ),
       )
-      .orderBy(asc(pageEvents.timestamp));
+      .where(
+        and(
+          this.eventRange(query),
+          query.filters?.length
+            ? sql`(${pageEvents.sessionId}, ${pageEvents.visitorId}) IN (${this.eligibleVisits(query)})`
+            : undefined,
+        ),
+      )
+      .orderBy(asc(pageEvents.timestamp), pageEvents.id);
 
-    const counts = new Array<number>(steps.length).fill(0);
-    const nextStep = new Map<string, number>();
+    const levels = new Map<string, number>();
     for (const event of events) {
-      const index = nextStep.get(event.visitorId) ?? 0;
-      const step = steps[index];
-      if (!step || !matchesStep(step, event)) continue;
+      const level = levels.get(event.visitorId) ?? 0;
+      const step = query.steps[level];
+      if (step && matchesStep(step, event)) {
+        levels.set(event.visitorId, level + 1);
+      }
+    }
+    return levels;
+  }
 
-      counts[index]++;
-      nextStep.set(event.visitorId, index + 1);
+  async getFunnelResult(query: FunnelQuery): Promise<FunnelResult> {
+    const { steps } = query;
+    if (steps.length < 2) return buildFunnelResult([], []);
+
+    const levels = await this.funnelLevels(query);
+    const counts = new Array<number>(steps.length).fill(0);
+    for (const level of levels.values()) {
+      for (let i = 0; i < level; i++) counts[i]++;
     }
     return buildFunnelResult(steps, counts);
   }
@@ -1081,25 +1144,5 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
       hostname: event.hostname || "",
       customData: event.customData || null,
     };
-  }
-}
-
-/** Check if an event matches a funnel step definition */
-function matchesStep(
-  step: FunnelQuery["steps"][number],
-  event: { eventName: string; urlPath: string },
-): boolean {
-  if (step.matchType === "url_path" && event.eventName !== "pageview") {
-    return false;
-  }
-  const field =
-    step.matchType === "event_name" ? event.eventName : event.urlPath;
-  switch (step.matchOperator) {
-    case "contains":
-      return field.includes(step.matchValue);
-    case "starts_with":
-      return field.startsWith(step.matchValue);
-    default:
-      return field === step.matchValue;
   }
 }

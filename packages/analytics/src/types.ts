@@ -192,11 +192,8 @@ export interface FunnelStepDefinition {
 }
 
 /** Query input for funnel analysis */
-export interface FunnelQuery {
-  websiteId: string;
-  dateRange: DateRange;
+export interface FunnelQuery extends StatsQuery {
   steps: FunnelStepDefinition[];
-  filters?: StatsFilter[];
 }
 
 /** Result for a single step in a funnel */
@@ -247,6 +244,17 @@ export interface RetentionResult {
 }
 
 // ── User Journey Types ──────────────────────────────────────────────
+
+export interface VisitorSegment {
+  domain?: string;
+  filters?: StatsFilter[];
+  funnel?: {
+    steps: FunnelStepDefinition[];
+    /** One-based. Dropped visitors reached this step but not the next one. */
+    step: number;
+    outcome: "reached" | "dropped";
+  };
+}
 
 /** Aggregated visitor profile for the visitor list */
 export interface VisitorSummary {
@@ -366,17 +374,20 @@ export interface AnalyticsRepository {
     page: number,
     pageSize: number,
     search?: string,
+    segment?: VisitorSegment,
   ): Promise<VisitorListResult>;
   getVisitorProfile(
     websiteId: string,
     visitorId: string,
     dateRange: DateRange,
+    segment?: VisitorSegment,
   ): Promise<VisitorProfileResult | null>;
   getVisitorSessions(
     websiteId: string,
     visitorId: string,
     dateRange: DateRange,
     limit?: number,
+    segment?: VisitorSegment,
   ): Promise<VisitorSession[]>;
 
   // Funnel analysis

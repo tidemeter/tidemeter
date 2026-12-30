@@ -24,7 +24,8 @@ The [demo](https://demo.tidemeter.com) opens **Demo Website** without signing in
 
 - Check the live visitor count and compare **website traffic** by channel, page, referrer, device or any of the five UTM tags.
 - Measure **goal conversions** by channel, source, campaign and entry page using an existing event or success page.
-- Build **conversion funnels** from pageviews and custom events to find where people leave a signup or checkout flow.
+- Save **segments** for your website and reuse them across traffic, goals, funnels, journeys and retention.
+- Build **conversion funnels** from pageviews and custom events. Open the visits where people reached a step or dropped off.
 - Follow **user journeys** one session at a time or measure retention for identified accounts by day, week, or month.
 - Manage **multiple websites** with your team. Share a read-only dashboard with clients who don't have an account.
 - Build custom reports with the [**REST API**](https://tidemeter.com/docs/api).
@@ -112,6 +113,8 @@ window.tidemeter?.track("signup", { plan: "pro" });
 In [**Goals**](https://tidemeter.com/docs/dashboard#goals), choose `signup` to compare conversion rates by channel. Filter by a channel to see how many signups included each `plan` value. You can also use an exact page path such as `/welcome` as a goal if it only appears after signup.
 
 In **Funnels**, add the page paths `/pricing` and `/signup`, then the event `signup`. Overall conversion is the share of visitors who viewed `/pricing` and then completed both remaining steps in order. Only pageviews count toward URL steps.
+
+To investigate drop-off, filter by **Device is mobile**, **Channel is Email** and **Page is /pricing**. Choose [**Save segment**](https://tidemeter.com/docs/dashboard#saved-segments) to reuse these filters on the site. Open a reached or dropped-off count to inspect the matching visits in **User Journeys**. The report keeps the selected dates and counts later steps even if the campaign tag only appeared on the landing page.
 
 <details>
 <summary>Tracking script options</summary>

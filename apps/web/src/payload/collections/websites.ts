@@ -1,6 +1,7 @@
 import { APIError, type CollectionConfig } from "payload";
 import { randomBytes } from "crypto";
 import { goalSchema } from "@/lib/goal";
+import { savedSegmentsSchema } from "@/lib/segments";
 import { databaseText } from "@/lib/validation";
 import {
   getWebsitePermissions,
@@ -204,7 +205,9 @@ export const Websites: CollectionConfig = {
     {
       name: "primaryGoal",
       type: "json",
-      admin: { description: "Default conversion goal on the website dashboard." },
+      admin: {
+        description: "Default conversion goal on the website dashboard.",
+      },
       jsonSchema: {
         uri: "tidemeter://primaryGoal",
         fileMatch: ["tidemeter://primaryGoal"],
@@ -222,6 +225,45 @@ export const Websites: CollectionConfig = {
         value == null ||
         goalSchema.safeParse(value).success ||
         "Choose a custom event or a success page path.",
+    },
+    {
+      name: "savedSegments",
+      type: "json",
+      admin: {
+        description: "Named dashboard filters shared by this website's team.",
+      },
+      jsonSchema: {
+        uri: "tidemeter://savedSegments",
+        fileMatch: ["tidemeter://savedSegments"],
+        schema: {
+          type: ["array", "null"],
+          items: {
+            type: "object",
+            required: ["name", "filters"],
+            additionalProperties: false,
+            properties: {
+              name: { type: "string" },
+              filters: {
+                type: "array",
+                items: {
+                  type: "object",
+                  required: ["property", "operator", "value"],
+                  additionalProperties: false,
+                  properties: {
+                    property: { type: "string" },
+                    operator: { enum: ["eq", "neq", "contains"] },
+                    value: { type: "string" },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      validate: (value) =>
+        value == null ||
+        savedSegmentsSchema.safeParse(value).success ||
+        "Use unique segment names and valid dashboard filters.",
     },
     {
       name: "timezone",

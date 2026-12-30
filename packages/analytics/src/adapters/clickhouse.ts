@@ -11,6 +11,7 @@ import type {
   BreakdownResult,
   BreakdownProperty,
   DateRange,
+  VisitorSegment,
   VisitorSummary,
   VisitorListResult,
   VisitorProfileResult,
@@ -29,7 +30,7 @@ import type {
 } from "../types.js";
 import { buildBreakdown, type BreakdownRow } from "../breakdown.ts";
 import { channelRules } from "../channels.ts";
-import { buildFunnelResult } from "../funnel.ts";
+import { buildFunnelResult, selectFunnelVisit } from "../funnel.ts";
 import {
   buildGoalProperties,
   type GoalPropertyRow,
@@ -107,7 +108,7 @@ function sessionQuery({
   byVisitor = false,
   allTime = false,
   pageviewFilter = "",
-  goalFilter = "",
+  hitFilter = "",
 } = {}) {
   const range = allTime
     ? ""
@@ -125,12 +126,13 @@ function sessionQuery({
       e.session_id AS id,
       e.visitor_id AS visitor_id,
       min(e.timestamp) AS started_at,
+      min(event_ms) AS started_ms,
       max(e.timestamp) AS ended_at,
       toUInt32(intDiv(max(event_ms) - min(event_ms), 1000)) AS duration,
       toUInt32(countIf(e.event_name = 'pageview')) AS pageviews,
       toUInt32(countIf(e.event_name != 'pageview')) AS events,
       ${pageviewFilter ? `countIf(${pageviewFilter}) AS matching_views,` : ""}
-      ${goalFilter ? `countIf(${goalFilter}) AS hits,` : ""}
+      ${hitFilter ? `countIf(${hitFilter}) AS hits,` : ""}
       count() = 1 AS is_bounce,
       argMin(e.url_path, event_order) AS entry_page,
       argMax(e.url_path, event_order) AS exit_page,
@@ -358,7 +360,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     return {
       pageviews: `SELECT * FROM page_events AS e
         WHERE e.website_id = {websiteId:UUID} AND ${pageviewFilter} ${sessionFilter}`,
-      visits: `SELECT * FROM (${sessionQuery({ pageviewFilter, goalFilter })})
+      visits: `SELECT * FROM (${sessionQuery({ pageviewFilter, hitFilter: goalFilter })})
         WHERE matching_views > 0 ${sessions.clause}`,
       params: {
         ...rangeParams(websiteId, dateRange),
@@ -627,30 +629,48 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     });
   }
 
+  private journeyScope(query: StatsQuery & VisitorSegment) {
+    if (query.filters?.length) return this.reportScope(query);
+
+    // An event-only funnel can include visits that began before the range.
+    // The ordinary visitor list still selects visits by start time.
+    const visits = query.funnel
+      ? `SELECT * FROM (${sessionQuery({ hitFilter: eventRange })}) WHERE hits > 0`
+      : `SELECT * FROM (${sessionQuery()})
+          WHERE started_ms BETWEEN {fromMillis:Int64} AND {toMillis:Int64}`;
+    return { visits, params: rangeParams(query.websiteId, query.dateRange) };
+  }
+
   async getVisitors(
     websiteId: string,
     dateRange: DateRange,
     page: number,
     pageSize: number,
     search?: string,
+    segment?: VisitorSegment,
   ): Promise<VisitorListResult> {
     const offset = (page - 1) * pageSize;
-
-    const searchClause = search ? "AND visitor_id LIKE {search:String}" : "";
-    const params = {
-      ...rangeParams(websiteId, dateRange),
-      ...(search && { search: `%${escapeLikePattern(search)}%` }),
-    };
+    const query = { ...segment, websiteId, dateRange };
+    const scope = this.journeyScope(query);
+    const { funnel } = query;
+    const params: Record<string, unknown> = { ...scope.params };
+    let from = `FROM (${scope.visits}) WHERE 1`;
+    if (search) {
+      from += " AND visitor_id LIKE {search:String}";
+      params.search = `%${escapeLikePattern(search)}%`;
+    }
+    if (funnel) {
+      const levels = this.funnelLevels({ ...query, steps: funnel.steps });
+      const operator = funnel.outcome === "reached" ? ">=" : "=";
+      from += ` AND visitor_id IN (
+        SELECT visitor_id FROM (${levels.sql}) WHERE level ${operator} {step:UInt32}
+      )`;
+      Object.assign(params, levels.params, { step: funnel.step });
+    }
 
     // Count total distinct visitors
     const totalResult = await this.client.query({
-      query: `
-        SELECT uniqExact(visitor_id) as total
-        FROM (${sessionQuery()})
-        WHERE started_at >= {from:DateTime}
-          AND started_at <= {to:DateTime}
-          ${searchClause}
-      `,
+      query: `SELECT uniqExact(visitor_id) as total ${from}`,
       query_params: params,
       format: "JSONEachRow",
     });
@@ -673,12 +693,9 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
           groupUniqArray(device_type) as devices,
           groupUniqArray(browser) as browsers,
           groupUniqArray(os) as operating_systems
-        FROM (${sessionQuery()})
-        WHERE started_at >= {from:DateTime}
-          AND started_at <= {to:DateTime}
-          ${searchClause}
+        ${from}
         GROUP BY visitor_id
-        ORDER BY max(ended_at) DESC
+        ORDER BY max(ended_at) DESC, visitor_id
         LIMIT {pageSize:UInt32}
         OFFSET {offset:UInt32}
       `,
@@ -745,6 +762,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     websiteId: string,
     visitorId: string,
     dateRange: DateRange,
+    segment?: VisitorSegment,
   ): Promise<VisitorProfileResult | null> {
     const { visitorIds, userId } = await this.resolveIdentity(
       websiteId,
@@ -883,6 +901,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
       visitorId,
       dateRange,
       20,
+      segment,
     );
 
     return { visitor, devices, recentSessions, activityHeatmap };
@@ -893,20 +912,27 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     visitorId: string,
     dateRange: DateRange,
     limit = 50,
+    segment?: VisitorSegment,
   ): Promise<VisitorSession[]> {
-    const { visitorIds } = await this.resolveIdentity(websiteId, visitorId);
+    const visitorIds = segment?.funnel
+      ? [visitorId]
+      : (await this.resolveIdentity(websiteId, visitorId)).visitorIds;
+    const scope = this.journeyScope({ ...segment, websiteId, dateRange });
 
     // Fetch sessions
     const sessionsResult = await this.client.query({
       query: `
         SELECT *
-        FROM (${sessionQuery({ byVisitor: true })})
-        WHERE started_at >= {from:DateTime}
-          AND started_at <= {to:DateTime}
-        ORDER BY started_at DESC
+        FROM (${scope.visits})
+        WHERE visitor_id IN ({visitorIds:Array(String)})
+        ORDER BY started_ms DESC
         LIMIT {limit:UInt32}
       `,
-      query_params: { ...rangeParams(websiteId, dateRange), visitorIds, limit },
+      query_params: {
+        ...scope.params,
+        visitorIds,
+        limit: segment?.funnel ? 50 : limit,
+      },
       format: "JSONEachRow",
     });
 
@@ -938,7 +964,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
       query: `
         SELECT
           session_id,
-          timestamp,
+          toInt64(timestamp) * 1000 + millisecond AS timestamp_ms,
           event_name,
           url_path,
           page_title,
@@ -946,16 +972,21 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
           custom_data
         FROM page_events
         WHERE website_id = {websiteId:UUID}
+          AND visitor_id IN ({visitorIds:Array(String)})
           AND session_id IN ({sessionIds:Array(String)})
         ORDER BY timestamp ASC, millisecond ASC, id ASC
       `,
-      query_params: { websiteId: websiteUUID(websiteId), sessionIds },
+      query_params: {
+        websiteId: websiteUUID(websiteId),
+        visitorIds,
+        sessionIds,
+      },
       format: "JSONEachRow",
     });
 
     const allEvents = await eventsResult.json<{
       session_id: string;
-      timestamp: string;
+      timestamp_ms: string;
       event_name: string;
       url_path: string;
       page_title: string;
@@ -972,19 +1003,14 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     }
 
     // Build result with journey steps
-    return sessionRows.map((sess) => {
+    const visits = sessionRows.map((sess) => {
       const events = eventsBySession.get(sess.id) ?? [];
 
       const steps: JourneyStep[] = events.map((ev, i) => {
-        const nextTs = i < events.length - 1 ? events[i + 1].timestamp : null;
-        const duration =
-          nextTs && ev.timestamp
-            ? Math.round(
-                (new Date(nextTs).getTime() -
-                  new Date(ev.timestamp).getTime()) /
-                  1000,
-              )
-            : 0;
+        const next = events[i + 1];
+        const duration = next
+          ? Math.round((Number(next.timestamp_ms) - Number(ev.timestamp_ms)) / 1000)
+          : 0;
 
         let customData: Record<string, string | number | boolean> | undefined;
         try {
@@ -995,7 +1021,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
         }
 
         return {
-          timestamp: ev.timestamp,
+          timestamp: new Date(Number(ev.timestamp_ms)).toISOString(),
           eventName: ev.event_name,
           urlPath: ev.url_path,
           pageTitle: ev.page_title,
@@ -1026,18 +1052,20 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
         steps,
       };
     });
+    return segment?.funnel
+      ? selectFunnelVisit(visits, dateRange, segment.funnel)
+      : visits;
   }
 
   // ── Funnel Analysis ───────────────────────────────────────────────
 
-  async getFunnelResult(query: FunnelQuery): Promise<FunnelResult> {
-    const { websiteId, dateRange, steps, filters } = query;
-
-    if (steps.length < 2) return buildFunnelResult([], []);
-
-    const filter = this.buildFilterClause(filters, "page_events");
+  private funnelLevels(query: FunnelQuery) {
+    const scope = this.reportScope(query);
+    const visitFilter = query.filters?.length
+      ? `AND (e.session_id, e.visitor_id) IN (SELECT id, visitor_id FROM (${scope.visits}))`
+      : "";
     const stepParams: Record<string, string> = {};
-    const stepConditions = steps.map((step, i) => {
+    const stepConditions = query.steps.map((step, i) => {
       const name = `step_${i}`;
       stepParams[name] = step.matchValue;
       const value = `{${name}:String}`;
@@ -1054,43 +1082,39 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
         : match;
     });
 
-    // Use ClickHouse windowFunnel aggregate function for efficient sequential matching
-    // windowFunnel(window)(timestamp, cond1, cond2, ...) returns the max step reached
-    const windowSeconds = 86400 * 30; // 30-day window between steps
-    const conditionsStr = stepConditions.join(", ");
+    // Each event advances only the next expected step, even when two steps
+    // have the same condition. ClickHouse arrays use one-based indexes.
+    return {
+      sql: `
+        WITH [${stepConditions.join(", ")}] AS matches,
+          (e.timestamp, e.millisecond, e.id) AS event_order
+        SELECT e.visitor_id AS visitor_id,
+          arrayFold((level, ev) -> level + ev.2[level + 1],
+            arraySort(groupArray((event_order, matches))), toUInt64(0)) AS level
+        FROM page_events AS e
+        WHERE e.website_id = {websiteId:UUID} AND ${eventRange}
+          AND has(matches, 1) ${visitFilter}
+        GROUP BY e.visitor_id`,
+      params: { ...scope.params, ...stepParams },
+    };
+  }
 
+  async getFunnelResult(query: FunnelQuery): Promise<FunnelResult> {
+    const { steps } = query;
+    if (steps.length < 2) return buildFunnelResult([], []);
+
+    const levels = this.funnelLevels(query);
     const result = await this.client.query({
-      query: `
-        SELECT
-          level,
-          count() as visitors
-        FROM (
-          SELECT
-            visitor_id,
-            windowFunnel(${windowSeconds})(timestamp, ${conditionsStr}) as level
-          FROM page_events AS e
-          WHERE website_id = {websiteId:UUID}
-            AND timestamp >= {from:DateTime}
-            AND timestamp <= {to:DateTime}
-            ${filter.clause}
-          GROUP BY visitor_id
-        )
-        GROUP BY level
-        ORDER BY level
-      `,
-      query_params: {
-        ...rangeParams(websiteId, dateRange),
-        ...filter.params,
-        ...stepParams,
-      },
+      query: `SELECT level, count() as visitors FROM (${levels.sql}) GROUP BY level`,
+      query_params: levels.params,
       format: "JSONEachRow",
     });
 
-    const rows = await result.json<{ level: number; visitors: string }>();
+    const rows = await result.json<{ level: string; visitors: string }>();
     // A visitor who reached level N counts once toward each of the first N steps.
     const counts = new Array<number>(steps.length).fill(0);
     for (const { level, visitors } of rows) {
-      for (let i = 0; i < level; i++) {
+      for (let i = 0; i < Number(level); i++) {
         counts[i] += Number(visitors);
       }
     }

@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAnalyticsRepository } from "@/lib/analytics";
-import { requireWebsiteAccess } from "@/lib/auth";
-import { parseDateRange } from "@/lib/utils/date";
+import { visitorQuery } from "../query";
 
 interface RouteParams {
   params: Promise<{ websiteId: string; visitorId: string }>;
@@ -10,20 +9,19 @@ interface RouteParams {
 export async function GET(request: NextRequest, { params }: RouteParams) {
   const { websiteId: websiteParam, visitorId } = await params;
 
-  const auth = await requireWebsiteAccess(websiteParam);
-  if ("error" in auth) return auth.error;
-  // Resolve to the canonical numeric id that analytics data is keyed by.
-  const websiteId = auth.websiteId;
-
-  const searchParams = request.nextUrl.searchParams;
-  const dateRange = parseDateRange(searchParams);
-
   try {
+    const query = await visitorQuery(
+      websiteParam,
+      request.nextUrl.searchParams,
+    );
+    if ("error" in query) return query.error;
+    const { websiteId, dateRange, segment } = query;
     const repo = await getAnalyticsRepository();
     const profile = await repo.getVisitorProfile(
       websiteId,
       visitorId,
       dateRange,
+      segment,
     );
 
     if (!profile) {

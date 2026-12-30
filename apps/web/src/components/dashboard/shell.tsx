@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState, useRef, useEffect, useCallback } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { reportHref } from "../analytics/use-report";
 import { Sidebar, SidebarItem, SidebarSection } from "@tidemeter/ui";
 import { ThemeToggle } from "@/components/theme-toggle";
 
@@ -264,6 +265,7 @@ export function DashboardShell({
   websites?: ShellWebsite[];
 }) {
   const pathname = usePathname();
+  const search = useSearchParams();
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -376,7 +378,12 @@ export function DashboardShell({
                       type="button"
                       onClick={() => {
                         setSitePickerOpen(false);
-                        router.push(`/${site.id}`);
+                        const path = `/${site.id}`;
+                        router.push(
+                          site.id === websiteId
+                            ? reportHref(path, search)
+                            : path,
+                        );
                       }}
                       className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] transition-colors hover:bg-gray-100 dark:hover:bg-gray-800 ${
                         site.id === websiteId
@@ -401,16 +408,22 @@ export function DashboardShell({
           {/* Analytics nav — dimmed when no site is selected */}
           {websiteId ? (
             <>
-              <SidebarItem href={`/${websiteId}/funnels`} active={isFunnels}>
+              <SidebarItem
+                href={reportHref(`/${websiteId}/funnels`, search)}
+                active={isFunnels}
+              >
                 <FunnelIcon />
                 Funnels
               </SidebarItem>
-              <SidebarItem href={`/${websiteId}/visitors`} active={isVisitors}>
+              <SidebarItem
+                href={reportHref(`/${websiteId}/visitors`, search)}
+                active={isVisitors}
+              >
                 <UsersIcon />
                 User Journeys
               </SidebarItem>
               <SidebarItem
-                href={`/${websiteId}/retention`}
+                href={reportHref(`/${websiteId}/retention`, search)}
                 active={isRetention}
               >
                 <RetentionIcon />

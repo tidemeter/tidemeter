@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useMemo, useState, useEffect } from "react";
-import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import React, { useState, useEffect } from "react";
+import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
-import { parseFilters } from "@/lib/utils/date";
+import type { ReportProps } from "@/lib/report";
+import { useReport } from "./use-report";
 import { FilterBar } from "./filter-bar";
 import {
   Card,
@@ -12,17 +13,8 @@ import {
   CardContent,
   DateRangePicker,
   cn,
-  type DateRange,
 } from "@tidemeter/ui";
 import type { RetentionResult, CohortGranularity } from "@tidemeter/analytics";
-
-// ── Types ────────────────────────────────────────────────────────────
-
-interface RetentionPageProps {
-  websiteId: string;
-  websiteName: string;
-  dateRange: { from: string; to: string };
-}
 
 // ── Retention Grid ───────────────────────────────────────────────────
 
@@ -275,45 +267,27 @@ function RetentionSkeleton() {
 
 // ── Main Page Component ──────────────────────────────────────────────
 
-export function RetentionPage({
-  websiteId,
-  websiteName,
-  dateRange: initialDateRange,
-}: RetentionPageProps) {
+export function RetentionPage(props: ReportProps) {
+  const { websiteId, websiteName } = props;
+  const { currentRange, onDateChange, filterBar, href, params } =
+    useReport(props);
   const router = useRouter();
   const pathname = usePathname();
-  const searchParams = useSearchParams();
 
-  const selected = searchParams.get("granularity");
+  const selected = params.get("granularity");
   const granularity =
     selected === "month" || selected === "day" ? selected : "week";
-  const filters = parseFilters(new URLSearchParams(searchParams));
-  const filterParam = JSON.stringify(filters);
   const [data, setData] = useState<RetentionResult | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const currentRange: DateRange = useMemo(
-    () => ({
-      from: new Date(initialDateRange.from),
-      to: new Date(initialDateRange.to),
-      label: searchParams.get("label") || "Last 90 days",
-    }),
-    [initialDateRange.from, initialDateRange.to, searchParams],
-  );
-
-  const query = new URLSearchParams({
-    from: initialDateRange.from,
-    to: initialDateRange.to,
-    granularity,
-    filters: filterParam,
-  }).toString();
+  const url = href(`/api/stats/${websiteId}/retention`, { granularity });
 
   useEffect(() => {
     const controller = new AbortController();
     async function fetchRetention() {
       setLoading(true);
       try {
-        const res = await fetch(`/api/stats/${websiteId}/retention?${query}`, {
+        const res = await fetch(url, {
           credentials: "include",
           signal: controller.signal,
         });
@@ -328,15 +302,7 @@ export function RetentionPage({
     }
     void fetchRetention();
     return () => controller.abort();
-  }, [websiteId, query]);
-
-  function updateReport(changes: Record<string, string>) {
-    const params = new URLSearchParams(query);
-    params.set("label", currentRange.label);
-    for (const [key, value] of Object.entries(changes)) params.set(key, value);
-    if (params.get("filters") === "[]") params.delete("filters");
-    router.push(`${pathname}?${params}`);
-  }
+  }, [url]);
 
   return (
     <div className="space-y-6">
@@ -345,7 +311,7 @@ export function RetentionPage({
         <div>
           <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
             <Link
-              href={`/${websiteId}?from=${currentRange.from.toISOString()}&to=${currentRange.to.toISOString()}`}
+              href={href(`/${websiteId}`)}
               className="hover:text-gray-700 dark:hover:text-gray-200"
             >
               {websiteName}
@@ -361,18 +327,11 @@ export function RetentionPage({
         <div className="flex items-center gap-3">
           <GranularityPicker
             value={granularity}
-            onChange={(value) => updateReport({ granularity: value })}
-          />
-          <DateRangePicker
-            value={currentRange}
-            onChange={(range) =>
-              updateReport({
-                from: range.from.toISOString(),
-                to: range.to.toISOString(),
-                label: range.label,
-              })
+            onChange={(value) =>
+              router.push(href(pathname, { granularity: value }))
             }
           />
+          <DateRangePicker value={currentRange} onChange={onDateChange} />
         </div>
       </div>
 
@@ -381,12 +340,7 @@ export function RetentionPage({
         this range. Anonymous IDs change daily. Only IDs linked to exactly one
         account on this site count toward retention.
       </p>
-      <FilterBar
-        filters={filters}
-        onFiltersChange={(next) =>
-          updateReport({ filters: JSON.stringify(next) })
-        }
-      />
+      <FilterBar {...filterBar} />
 
       {/* Content */}
       {loading ? (

@@ -1,19 +1,13 @@
 import { notFound } from "next/navigation";
 import { requireWebsitePageAccess } from "@/lib/websites";
+import { visitorSegment, type JourneyParams } from "@/lib/funnel-report";
+import { reportProps, type ReportParams } from "@/lib/report";
 import { getAnalyticsRepository } from "@/lib/analytics";
 import { VisitorProfile } from "@/components/analytics/visitor-profile";
 
 interface Props {
   params: Promise<{ websiteId: string; visitorId: string }>;
-  searchParams: Promise<{ from?: string; to?: string }>;
-}
-
-function getDateRange(sp: { from?: string; to?: string }) {
-  const to = sp.to ? new Date(sp.to) : new Date();
-  const from = sp.from
-    ? new Date(sp.from)
-    : new Date(to.getTime() - 90 * 24 * 60 * 60 * 1000);
-  return { from, to };
+  searchParams: Promise<ReportParams & JourneyParams>;
 }
 
 export default async function VisitorProfilePage({
@@ -28,19 +22,30 @@ export default async function VisitorProfilePage({
     `/visitors/${visitorId}`,
   );
   if (!access) notFound();
-  const { website, numericId: websiteId, publicId } = access;
+  const props = reportProps(access, sp, 90);
+  const segment = await visitorSegment(
+    access.numericId,
+    access.website.domain,
+    props.filters,
+    sp,
+  );
+  if (!segment) notFound();
 
-  const dateRange = getDateRange(sp);
   const repo = await getAnalyticsRepository();
-  const profile = await repo.getVisitorProfile(websiteId, visitorId, dateRange);
-
+  const profile = await repo.getVisitorProfile(
+    access.numericId,
+    visitorId,
+    props.dateRange,
+    segment,
+  );
   if (!profile) notFound();
 
   return (
     <VisitorProfile
-      websiteId={publicId}
-      websiteName={website.name as string}
+      websiteId={access.publicId}
+      websiteName={access.website.name}
       profile={profile}
+      funnel={segment.funnel}
     />
   );
 }

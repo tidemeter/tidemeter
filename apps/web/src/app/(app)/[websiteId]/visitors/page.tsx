@@ -1,25 +1,17 @@
 import { notFound } from "next/navigation";
 import { requireWebsitePageAccess } from "@/lib/websites";
+import {
+  visitorSegment,
+  type JourneyParams,
+  visitorPagination,
+} from "@/lib/funnel-report";
+import { reportProps, type ReportParams } from "@/lib/report";
 import { getAnalyticsRepository } from "@/lib/analytics";
 import { VisitorList } from "@/components/analytics/visitor-list";
 
 interface Props {
   params: Promise<{ websiteId: string }>;
-  searchParams: Promise<{
-    from?: string;
-    to?: string;
-    page?: string;
-    pageSize?: string;
-    search?: string;
-  }>;
-}
-
-function getDateRange(sp: { from?: string; to?: string }) {
-  const to = sp.to ? new Date(sp.to) : new Date();
-  const from = sp.from
-    ? new Date(sp.from)
-    : new Date(to.getTime() - 30 * 24 * 60 * 60 * 1000);
-  return { from, to };
+  searchParams: Promise<ReportParams & JourneyParams>;
 }
 
 export default async function VisitorsPage({ params, searchParams }: Props) {
@@ -28,34 +20,32 @@ export default async function VisitorsPage({ params, searchParams }: Props) {
 
   const access = await requireWebsitePageAccess(websiteParam, "/visitors");
   if (!access) notFound();
-  const { website, numericId: websiteId, publicId } = access;
-
-  const dateRange = getDateRange(sp);
-  const page = Math.max(1, parseInt(sp.page || "1", 10));
-  const pageSize = Math.min(
-    100,
-    Math.max(1, parseInt(sp.pageSize || "25", 10)),
+  const props = reportProps(access, sp);
+  const segment = await visitorSegment(
+    access.numericId,
+    access.website.domain,
+    props.filters,
+    sp,
   );
-  const search = sp.search || undefined;
+  if (!segment) notFound();
 
   const repo = await getAnalyticsRepository();
+  const { page, pageSize, search } = visitorPagination(sp);
   const visitors = await repo.getVisitors(
-    websiteId,
-    dateRange,
+    access.numericId,
+    props.dateRange,
     page,
     pageSize,
     search,
+    segment,
   );
 
   return (
     <VisitorList
-      websiteId={publicId}
-      websiteName={website.name as string}
+      key={search}
+      {...props}
       initialData={visitors}
-      dateRange={{
-        from: dateRange.from.toISOString(),
-        to: dateRange.to.toISOString(),
-      }}
+      funnel={segment.funnel}
     />
   );
 }

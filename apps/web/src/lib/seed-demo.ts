@@ -14,6 +14,7 @@ import {
   seedAnalyticsData,
 } from "@tidemeter/analytics";
 import { generatePublicId } from "@/payload/collections/websites";
+import type { SavedSegment } from "./segments";
 import {
   DEMO_DOMAIN,
   DEMO_EMAIL,
@@ -92,6 +93,14 @@ const SCREENS: Record<string, string[]> = {
   mobile: ["390x844", "412x915", "393x873"],
 };
 
+const NEWSLETTER = {
+  source: "newsletter",
+  medium: "email",
+  campaign: "weekly-digest",
+  content: "header",
+  term: "tutorial",
+};
+
 const UTM_CAMPAIGNS = [
   {
     source: "twitter",
@@ -107,13 +116,7 @@ const UTM_CAMPAIGNS = [
     content: "search-ad",
     term: "acme",
   },
-  {
-    source: "newsletter",
-    medium: "email",
-    campaign: "weekly-digest",
-    content: "header",
-    term: "tutorial",
-  },
+  NEWSLETTER,
   {
     source: "producthunt",
     medium: "referral",
@@ -371,6 +374,16 @@ export async function seedDemoData(payload: Payload): Promise<void> {
     }));
 
   const primaryGoal = { type: "event", value: "signup" } as const;
+  const savedSegments: SavedSegment[] = [
+    {
+      name: "Mobile email visits to pricing",
+      filters: [
+        { property: "device_type", operator: "eq", value: "mobile" },
+        { property: "channel", operator: "eq", value: "Email" },
+        { property: "url_path", operator: "eq", value: "/pricing" },
+      ],
+    },
+  ];
   const website =
     (await findDemoWebsite(payload, demoUser)) ??
     (await payload.create({
@@ -383,16 +396,20 @@ export async function seedDemoData(payload: Payload): Promise<void> {
         publicId: generatePublicId(),
         isActive: true,
         primaryGoal,
+        savedSegments,
       },
     }));
 
   const websiteId = website.id;
   // Upgrade existing demo sites even when their sample traffic is already present.
-  if (!website.primaryGoal) {
+  if (!website.primaryGoal || !website.savedSegments) {
     await payload.update({
       collection: "websites",
       id: websiteId,
-      data: { primaryGoal },
+      data: {
+        primaryGoal: website.primaryGoal ?? primaryGoal,
+        savedSegments: website.savedSegments ?? savedSegments,
+      },
     });
   }
 
@@ -472,19 +489,23 @@ export function generateSampleTraffic(websiteId: string) {
         website_id: websiteId,
         visitor_id: visitorId,
       };
+      // Include a completed signup and a drop-off for the saved mobile segment.
+      const mobileEmail = example && visitor.device_type === "mobile";
       const journey = example
-        ? JOURNEY_TEMPLATES[i % JOURNEY_TEMPLATES.length]
+        ? JOURNEY_TEMPLATES[mobileEmail ? i % 2 : i % JOURNEY_TEMPLATES.length]
         : pickJourney();
       const steps = journey.steps ?? randomSteps(Boolean(user));
       const stepCount = Math.min(steps.length, EVENT_COUNT - events.length);
       const referrer = example
         ? REFERRERS[i % REFERRERS.length]
         : pick(REFERRERS);
-      const utm = example
-        ? UTM_CAMPAIGNS[i]
-        : Math.random() < 0.35
-          ? pick(UTM_CAMPAIGNS)
-          : null;
+      const utm = mobileEmail
+        ? NEWSLETTER
+        : example
+          ? UTM_CAMPAIGNS[i]
+          : Math.random() < 0.35
+            ? pick(UTM_CAMPAIGNS)
+            : null;
       const stepDuration = 15000 + Math.random() * 90000;
       const sessionId = randomBytes(8).toString("hex");
       const sessionEvents = [];

@@ -2,6 +2,9 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { reportHref } from "./use-report";
+import { FunnelSelection } from "./funnel-selection";
 import { Card, StatCard, Badge } from "@tidemeter/ui";
 import { cn } from "@tidemeter/ui";
 import { formatNumber, formatDuration } from "@/lib/utils/date";
@@ -9,6 +12,7 @@ import { ActivityHeatmap } from "./activity-heatmap";
 import { SessionTimeline } from "./session-timeline";
 import type {
   VisitorProfileResult,
+  VisitorSegment,
   VisitorDevice,
 } from "@tidemeter/analytics";
 
@@ -16,6 +20,7 @@ interface VisitorProfileProps {
   websiteId: string;
   websiteName: string;
   profile: VisitorProfileResult;
+  funnel?: VisitorSegment["funnel"];
 }
 
 const PROFILE_TABS = [
@@ -61,7 +66,9 @@ export function VisitorProfile({
   websiteId,
   websiteName,
   profile,
+  funnel,
 }: VisitorProfileProps) {
+  const search = useSearchParams();
   const [activeTab, setActiveTab] = useState<ProfileTab>("sessions");
   const { visitor, devices, recentSessions, activityHeatmap } = profile;
 
@@ -74,14 +81,14 @@ export function VisitorProfile({
       {/* Breadcrumb */}
       <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
         <Link
-          href={`/${websiteId}`}
+          href={reportHref(`/${websiteId}`, search)}
           className="hover:text-primary-600 dark:hover:text-primary-400"
         >
           {websiteName}
         </Link>
         <span>/</span>
         <Link
-          href={`/${websiteId}/visitors`}
+          href={`/${websiteId}/visitors?${search}`}
           className="hover:text-primary-600 dark:hover:text-primary-400"
         >
           Visitors
@@ -91,6 +98,8 @@ export function VisitorProfile({
           {displayId}
         </span>
       </div>
+
+      {funnel && <FunnelSelection websiteId={websiteId} funnel={funnel} />}
 
       {/* Profile header */}
       <div className="flex items-start gap-5">
@@ -132,7 +141,14 @@ export function VisitorProfile({
         </div>
       </div>
 
-      {/* Key stats */}
+      {(funnel || search.has("filters")) && (
+        <p className="text-sm text-gray-500 dark:text-gray-400">
+          {funnel
+            ? "Sessions & Journeys shows the visit that reached this step."
+            : "Sessions & Journeys shows visits matching your filters."}{" "}
+          Profile totals include all visits.
+        </p>
+      )}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           title="Total Sessions"

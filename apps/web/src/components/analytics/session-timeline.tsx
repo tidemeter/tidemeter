@@ -195,7 +195,7 @@ export function SessionTimeline({ sessions }: SessionTimelineProps) {
           />
         </svg>
         <p className="mt-3 text-sm text-gray-500 dark:text-gray-400">
-          No sessions recorded in this period.
+          No sessions match this selection.
         </p>
       </Card>
     );

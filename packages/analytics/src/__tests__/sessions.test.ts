@@ -642,6 +642,173 @@ for (const { type, url } of databases) {
   );
 
   it.skipIf(!url)(
+    `${type} keeps funnel steps and journeys in the same segment`,
+    async () => {
+      const repo = await createAnalyticsRepository(
+        type === "postgresql" ? { type, url } : { type, clickhouseUrl: url },
+      );
+      const websiteId = randomUUID();
+      const visit = (visitorId: string) => ({
+        websiteId,
+        visitorId,
+        sessionId: randomUUID(),
+        deviceType: "mobile",
+      });
+      const signup = visit("converted");
+      const abandoned = visit("abandoned");
+      const later = visit("converted");
+      const other = visit("abandoned");
+      const filters: StatsFilter[] = [
+        { property: "channel", operator: "eq", value: "Email" },
+        { property: "device_type", operator: "eq", value: "mobile" },
+        { property: "url_path", operator: "eq", value: "/pricing" },
+      ];
+      const segment = { domain: "example.com", filters };
+      const range = {
+        from: new Date(start + 500),
+        to: new Date(start + 1_850_000),
+      };
+      const query = {
+        ...segment,
+        websiteId,
+        dateRange: range,
+        steps: funnelSteps,
+      };
+      const reached = {
+        ...segment,
+        funnel: { steps: funnelSteps, step: 2, outcome: "reached" as const },
+      };
+      const dropped = {
+        ...segment,
+        funnel: { ...reached.funnel, outcome: "dropped" as const },
+      };
+      try {
+        await repo.insertEvents([
+          // Entry is before the range and registration carries no UTM tag.
+          ...[
+            signup,
+            abandoned,
+            { ...visit("other-site"), websiteId: randomUUID() },
+          ].flatMap((v) => [
+            event(0, "/", { ...v, utmMedium: "email" }),
+            event(1, "/pricing", v),
+            event(2, "/register/form", v),
+          ]),
+          event(2.1, "/welcome", { ...signup, eventName: "signup" }),
+          // A signup in a different, non-matching visit must not advance the funnel.
+          event(1800, "/pricing", other),
+          event(1801, "/welcome", { ...other, eventName: "signup" }),
+          // A later matching visit should not replace the original step visit.
+          event(1800, "/pricing", { ...later, utmMedium: "email" }),
+          event(1801, "/register", later),
+        ]);
+        const report = await repo.getFunnelResult(query);
+        expect(report.steps.map((s) => s.visitors)).toEqual([2, 2, 1]);
+        const list = await repo.getVisitors(
+          websiteId,
+          range,
+          1,
+          1,
+          undefined,
+          reached,
+        );
+        expect(list.total).toBe(2);
+        expect(list.data).toHaveLength(1);
+        const lost = await repo.getVisitors(
+          websiteId,
+          range,
+          1,
+          10,
+          undefined,
+          dropped,
+        );
+        expect(lost.data).toMatchObject([
+          { visitorId: "abandoned", totalSessions: 1 },
+        ]);
+        const search = await repo.getVisitors(
+          websiteId,
+          range,
+          1,
+          10,
+          "converted",
+          dropped,
+        );
+        expect(search.total).toBe(0);
+        const profile = await repo.getVisitorProfile(
+          websiteId,
+          "converted",
+          range,
+          reached,
+        );
+        expect(profile?.recentSessions.map((s) => s.sessionId)).toEqual([
+          signup.sessionId,
+        ]);
+        const sessions = await repo.getVisitorSessions(
+          websiteId,
+          "abandoned",
+          range,
+          1,
+          dropped,
+        );
+        expect(sessions.map((s) => s.sessionId)).toEqual([abandoned.sessionId]);
+        expect(
+          await repo.getVisitorSessions(
+            websiteId,
+            "converted",
+            range,
+            1,
+            dropped,
+          ),
+        ).toEqual([]);
+      } finally {
+        await repo.close();
+      }
+    },
+  );
+
+  it.skipIf(!url)(
+    `${type} advances one step per event across visits by the same daily visitor`,
+    async () => {
+      const repo = await createAnalyticsRepository(
+        type === "postgresql" ? { type, url } : { type, clickhouseUrl: url },
+      );
+      const websiteId = randomUUID();
+      const first = { websiteId, sessionId: randomUUID(), eventName: "signup" };
+      const second = { ...first, sessionId: randomUUID() };
+      const steps = [funnelSteps[2], funnelSteps[2]];
+      const range = { from: dateRange.from, to: new Date(start + 1_800_100) };
+      try {
+        await repo.insertEvents([
+          event(0, "/", first),
+          event(1800.1, "/", second),
+        ]);
+        const query = { websiteId, steps, dateRange: range };
+        const before = await repo.getFunnelResult({
+          ...query,
+          dateRange: { from: range.from, to: new Date(range.to.getTime() - 1) },
+        });
+        expect(before.convertedVisitors).toBe(0);
+        const report = await repo.getFunnelResult(query);
+        expect(report.convertedVisitors).toBe(1);
+        const visits = await repo.getVisitorSessions(
+          websiteId,
+          "visitor",
+          range,
+          1,
+          {
+            funnel: { steps, step: 2, outcome: "reached" },
+          },
+        );
+        expect(visits.map((visit) => visit.sessionId)).toEqual([
+          second.sessionId,
+        ]);
+      } finally {
+        await repo.close();
+      }
+    },
+  );
+
+  it.skipIf(!url)(
     `${type} counts only unambiguous accounts across daily visitor IDs`,
     async () => {
       const repo = await createAnalyticsRepository(
@@ -867,6 +1034,10 @@ it.skipIf(!process.env.TEST_POSTGRES_URL)(
       expect((await repo.getStats(direct)).sessions).toBe(0);
       expect((await repo.getGoalReport(direct)).summary.sessions).toBe(0);
       expect(await repo.getGoalProperties(direct, ["plan"])).toEqual([]);
+      const steps = [funnelSteps[0], funnelSteps[2]];
+      expect(
+        (await repo.getFunnelResult({ ...query, steps })).totalVisitors,
+      ).toBe(0);
     } finally {
       await repo.close();
     }

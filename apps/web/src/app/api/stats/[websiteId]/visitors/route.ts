@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAnalyticsRepository } from "@/lib/analytics";
-import { requireWebsiteAccess } from "@/lib/auth";
-import { parseDateRange } from "@/lib/utils/date";
+import { visitorQuery } from "./query";
+import { visitorPagination } from "@/lib/funnel-report";
 
 interface RouteParams {
   params: Promise<{ websiteId: string }>;
@@ -10,21 +10,14 @@ interface RouteParams {
 export async function GET(request: NextRequest, { params }: RouteParams) {
   const { websiteId: websiteParam } = await params;
 
-  const auth = await requireWebsiteAccess(websiteParam);
-  if ("error" in auth) return auth.error;
-  // Resolve to the canonical numeric id that analytics data is keyed by.
-  const websiteId = auth.websiteId;
-
-  const searchParams = request.nextUrl.searchParams;
-  const dateRange = parseDateRange(searchParams);
-  const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
-  const pageSize = Math.min(
-    100,
-    Math.max(1, parseInt(searchParams.get("pageSize") || "25", 10)),
-  );
-  const search = searchParams.get("search") || undefined;
-
   try {
+    const query = await visitorQuery(
+      websiteParam,
+      request.nextUrl.searchParams,
+    );
+    if ("error" in query) return query.error;
+    const { websiteId, dateRange, segment } = query;
+    const { page, pageSize, search } = visitorPagination(query.params);
     const repo = await getAnalyticsRepository();
     const result = await repo.getVisitors(
       websiteId,
@@ -32,6 +25,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       page,
       pageSize,
       search,
+      segment,
     );
 
     return NextResponse.json(result, {

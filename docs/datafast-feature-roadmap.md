@@ -6,7 +6,7 @@
 
 DataFast's most useful idea for TideMeter is making [one chosen outcome](https://datafa.st/docs/set-number-one-kpi) visible throughout the dashboard. Its [revenue attribution](https://datafa.st/docs/api/website/breakdowns/referrers) is the biggest new capability for sites that sell something. Build it on the same reports once the source of a conversion is dependable.
 
-**Implementation status.** Priorities 1 and 2 are implemented. [Sources](../apps/web/src/components/analytics/breakdown-tabs.tsx) groups traffic by channel and shows referrers and all five UTM tags. In [Goals](../apps/web/src/components/analytics/goals-dashboard.tsx), teams can pin an event or success page, compare same-session conversions by channel, source, campaign and entry page, and break down events by allowed properties. Ranks 3–8 remain proposals.
+**Implementation status.** Priorities 1–3 are implemented. [Sources](../apps/web/src/components/analytics/breakdown-tabs.tsx) groups traffic by channel and shows referrers and all five UTM tags. In [Goals](../apps/web/src/components/analytics/goals-dashboard.tsx), teams can pin an event or success page, compare same-session conversions by channel, source, campaign and entry page, and break down events by allowed properties. Teams can [save segments](../apps/web/src/components/analytics/saved-segments.tsx) for a website and open the visits behind [funnel](../apps/web/src/components/analytics/funnels-page.tsx) completions and drop-offs. Ranks 4–8 remain proposals.
 
 ## Baseline before Goals (0.1.26)
 
@@ -59,7 +59,7 @@ In the first session from the [sample traffic generator](../apps/web/src/lib/see
 | Require the signup event itself to contain the campaign | 0 |
 | Select the session by its entry campaign, then look for signup | 1 |
 
-This is a synthetic example. It explains why simply adding a campaign filter to the current funnel screen is insufficient. Both [PostgreSQL](../packages/analytics/src/adapters/postgres.ts) and [ClickHouse](../packages/analytics/src/adapters/clickhouse.ts) filter events before matching funnel steps. Both already have entry attribution available through their [stored](../packages/analytics/src/adapters/postgres.ts) or [derived](../packages/analytics/src/adapters/clickhouse.ts) sessions.
+This synthetic example illustrates how the new funnel filters work. Both [PostgreSQL](../packages/analytics/src/adapters/postgres.ts) and [ClickHouse](../packages/analytics/src/adapters/clickhouse.ts) use matching pageviews to select visits, then check all events in those visits within the date range for ordered steps.
 
 ### A site owner can answer the question without a new deployment
 

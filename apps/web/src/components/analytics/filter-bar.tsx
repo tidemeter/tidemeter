@@ -3,8 +3,14 @@
 import React, { useState } from "react";
 import { cn } from "@tidemeter/ui";
 import type { StatsFilter, BreakdownProperty } from "@tidemeter/analytics";
+import type { SavedSegment } from "@/lib/segments";
+import { SavedSegments } from "./saved-segments";
 
-interface FilterBarProps {
+export interface FilterBarProps {
+  websiteId: string;
+  websiteUpdatedAt: string;
+  segments: SavedSegment[];
+  canEdit: boolean;
   filters: StatsFilter[];
   onFiltersChange: (filters: StatsFilter[]) => void;
 }
@@ -50,12 +56,14 @@ function FilterPill({
 }) {
   const option = FILTER_OPTIONS.find((o) => o.property === filter.property);
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-primary-50 px-3 py-1 text-xs font-medium text-primary-700 dark:bg-primary-500/10 dark:text-primary-300">
+    <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-primary-50 px-3 py-1 text-xs font-medium text-primary-700 dark:bg-primary-500/10 dark:text-primary-300">
       <span className="font-semibold">{option?.label ?? filter.property}</span>
       <span className="text-primary-500 dark:text-primary-400">
         {OPERATOR_LABELS[filter.operator]}
       </span>
-      <span>{filter.value}</span>
+      <span className="truncate" title={filter.value}>
+        {filter.value}
+      </span>
       <button
         type="button"
         onClick={onRemove}
@@ -70,7 +78,8 @@ function FilterPill({
   );
 }
 
-export function FilterBar({ filters, onFiltersChange }: FilterBarProps) {
+export function FilterBar(props: FilterBarProps) {
+  const { filters, onFiltersChange } = props;
   const [isAdding, setIsAdding] = useState(false);
   const [selectedProperty, setSelectedProperty] = useState<string>("");
   const [selectedOperator, setSelectedOperator] =
@@ -112,6 +121,7 @@ export function FilterBar({ filters, onFiltersChange }: FilterBarProps) {
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
+        <SavedSegments {...props} />
         {filters.map((filter, i) => (
           <FilterPill
             key={i}

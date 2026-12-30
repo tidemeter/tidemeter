@@ -9,6 +9,7 @@ type AuthSuccess = {
   isOwner: boolean;
   /** Canonical numeric website id that analytics data is keyed by. */
   websiteId: string;
+  websiteUpdatedAt: string;
   domain: string;
 };
 type AuthFailure = { error: NextResponse };
@@ -52,6 +53,7 @@ export async function requireWebsiteAccess(
   return {
     user: { id: String(user.id), roles: user.roles ?? [] },
     websiteId: String(site.website.id),
+    websiteUpdatedAt: site.website.updatedAt,
     domain: site.website.domain,
     canEdit: site.canEdit,
     isOwner: site.isOwner,

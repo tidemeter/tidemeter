@@ -1,23 +1,23 @@
 "use client";
 
 import React, { useState } from "react";
-import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
-import {
-  Card,
-  Badge,
-  Button,
-  DateRangePicker,
-  type DateRange,
-} from "@tidemeter/ui";
+import { Card, Badge, Button, DateRangePicker } from "@tidemeter/ui";
+import type { ReportProps } from "@/lib/report";
+import { FilterBar } from "./filter-bar";
+import { useReport } from "./use-report";
+import { FunnelSelection } from "./funnel-selection";
 import { formatNumber } from "@/lib/utils/date";
-import type { VisitorSummary, VisitorListResult } from "@tidemeter/analytics";
+import type {
+  VisitorSummary,
+  VisitorListResult,
+  VisitorSegment,
+} from "@tidemeter/analytics";
 
-interface VisitorListProps {
-  websiteId: string;
-  websiteName: string;
+interface VisitorListProps extends ReportProps {
   initialData: VisitorListResult;
-  dateRange: { from: string; to: string };
+  funnel?: VisitorSegment["funnel"];
 }
 
 function DeviceBadge({ devices }: { devices: string[] }) {
@@ -39,20 +39,17 @@ function DeviceBadge({ devices }: { devices: string[] }) {
 
 function VisitorRow({
   visitor,
-  websiteId,
+  href,
 }: {
   visitor: VisitorSummary;
-  websiteId: string;
+  href: string;
 }) {
   const lastSeen = new Date(visitor.lastSeen);
   const firstSeen = new Date(visitor.firstSeen);
   const displayId = visitor.userId || visitor.visitorId.slice(0, 12);
 
   return (
-    <Link
-      href={`/${websiteId}/visitors/${visitor.visitorId}`}
-      className="group block"
-    >
+    <Link href={href} prefetch={false} className="group block">
       <div className="flex items-center gap-4 rounded-xl border border-gray-200 bg-white px-5 py-4 transition-all duration-150 hover:border-primary-200 hover:shadow-md dark:border-gray-800 dark:bg-gray-900/50 dark:hover:border-primary-800">
         {/* Avatar */}
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-violet-500">
@@ -137,53 +134,39 @@ function VisitorRow({
   );
 }
 
-export function VisitorList({
-  websiteId,
-  websiteName,
-  initialData,
-  dateRange,
-}: VisitorListProps) {
+export function VisitorList(props: VisitorListProps) {
+  const { websiteId, websiteName, initialData: data, funnel } = props;
+  const {
+    currentRange,
+    filterBar,
+    onDateChange,
+    href,
+    params: searchParams,
+  } = useReport(props);
   const router = useRouter();
   const pathname = usePathname();
-  const searchParams = useSearchParams();
 
-  const data = initialData;
   const [search, setSearch] = useState(searchParams.get("search") || "");
-
-  const currentRange: DateRange = {
-    from: new Date(dateRange.from),
-    to: new Date(dateRange.to),
-    label: searchParams.get("label") || "Last 30 days",
-  };
 
   const currentPage = data.page;
   const totalPages = Math.ceil(data.total / data.pageSize);
 
-  function handleDateChange(range: DateRange) {
-    const params = new URLSearchParams();
-    params.set("from", range.from.toISOString());
-    params.set("to", range.to.toISOString());
-    params.set("label", range.label);
-    if (search) params.set("search", search);
-    router.push(`${pathname}?${params.toString()}`);
-  }
-
   function handlePageChange(newPage: number) {
-    const params = new URLSearchParams(searchParams.toString());
+    const params = new URLSearchParams(searchParams);
     params.set("page", String(newPage));
-    router.push(`${pathname}?${params.toString()}`);
+    router.push(`${pathname}?${params}`);
   }
 
   function handleSearch(e: React.FormEvent) {
     e.preventDefault();
-    const params = new URLSearchParams(searchParams.toString());
+    const params = new URLSearchParams(searchParams);
     if (search) {
       params.set("search", search);
     } else {
       params.delete("search");
     }
     params.set("page", "1");
-    router.push(`${pathname}?${params.toString()}`);
+    router.push(`${pathname}?${params}`);
   }
 
   return (
@@ -193,7 +176,7 @@ export function VisitorList({
         <div>
           <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
             <Link
-              href={`/${websiteId}`}
+              href={href(`/${websiteId}`)}
               className="hover:text-primary-600 dark:hover:text-primary-400"
             >
               {websiteName}
@@ -207,11 +190,15 @@ export function VisitorList({
             User Journeys
           </h1>
           <p className="mt-0.5 text-sm text-gray-500 dark:text-gray-400">
-            {formatNumber(data.total)} visitors in this period
+            {formatNumber(data.total)}{" "}
+            {data.total === 1 ? "visitor" : "visitors"} in this period
           </p>
         </div>
-        <DateRangePicker value={currentRange} onChange={handleDateChange} />
+        <DateRangePicker value={currentRange} onChange={onDateChange} />
       </div>
+
+      <FilterBar {...filterBar} />
+      {funnel && <FunnelSelection websiteId={websiteId} funnel={funnel} />}
 
       {/* Search */}
       <form onSubmit={handleSearch} className="flex gap-2">
@@ -219,7 +206,7 @@ export function VisitorList({
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search by visitor ID or user ID..."
+          placeholder="Search by visitor ID..."
           className="flex-1 rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm text-gray-700 placeholder:text-gray-400 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
         />
         <Button type="submit" variant="secondary" size="sm">
@@ -247,8 +234,7 @@ export function VisitorList({
             No visitors found
           </h3>
           <p className="mt-1.5 max-w-xs text-center text-sm text-gray-500 dark:text-gray-400">
-            No visitor data available for this date range. Make sure your
-            tracking script is installed.
+            Try a wider date range, fewer filters or a different visitor ID.
           </p>
         </Card>
       ) : (
@@ -257,7 +243,7 @@ export function VisitorList({
             <VisitorRow
               key={visitor.visitorId}
               visitor={visitor}
-              websiteId={websiteId}
+              href={`${pathname}/${encodeURIComponent(visitor.visitorId)}?${searchParams}`}
             />
           ))}
         </div>

@@ -5,6 +5,7 @@ import { z } from "zod";
 import config from "@payload-config";
 import { requireWebsiteAccess } from "@/lib/auth";
 import { goalSchema } from "@/lib/goal";
+import { savedSegmentsSchema } from "@/lib/segments";
 import { blockList, getClientIp, normalizeIp } from "@/lib/ingestion/ip";
 import { list, validMask } from "@/lib/ingestion/privacy";
 import { databaseText } from "@/lib/validation";
@@ -52,6 +53,7 @@ const settings = z
     name: databaseText.trim().min(1, "Website name is required."),
     domain: databaseText.trim().toLowerCase().min(1, "Domain is required."),
     primaryGoal: goalSchema.nullable(),
+    savedSegments: savedSegmentsSchema,
     shareId: databaseText.nullable(),
     ...privacyFields,
   })
@@ -81,6 +83,7 @@ export async function GET(req: NextRequest, { params }: Ctx) {
     {
       name: w.name,
       domain: w.domain,
+      savedSegments: w.savedSegments ?? [],
       shareId: auth.canEdit ? (w.shareId ?? null) : null,
       canDeleteHistory: auth.isOwner,
       ...(auth.isOwner && {
@@ -94,7 +97,12 @@ export async function GET(req: NextRequest, { params }: Ctx) {
         currentIp: isIP(ip) ? ip : null,
       }),
     },
-    { headers: { "Cache-Control": "private, no-store" } },
+    {
+      headers: {
+        "Cache-Control": "private, no-store",
+        ETag: `"${w.updatedAt}"`,
+      },
+    },
   );
 }
 
@@ -110,6 +118,14 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
     editingPrivacy ? "owner" : "write",
   );
   if ("error" in auth) return auth.error;
+  // The dashboard replaces a shared list. Reject saves from an outdated tab.
+  const revision = req.headers.get("if-match");
+  if (revision && revision !== `"${auth.websiteUpdatedAt}"`) {
+    return NextResponse.json(
+      { error: "Website settings changed" },
+      { status: 412 },
+    );
+  }
   const parsed = settings.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(

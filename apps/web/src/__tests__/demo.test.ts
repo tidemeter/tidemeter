@@ -52,8 +52,18 @@ afterEach(() => {
 });
 
 describe("public demo", () => {
-  it("adds the signup goal once when upgrading existing sample data", async () => {
+  it("adds the signup goal and mobile segment once to existing demo sites", async () => {
     const primaryGoal = { type: "event", value: "signup" };
+    const savedSegments = [
+      {
+        name: "Mobile email visits to pricing",
+        filters: [
+          { property: "device_type", operator: "eq", value: "mobile" },
+          { property: "channel", operator: "eq", value: "Email" },
+          { property: "url_path", operator: "eq", value: "/pricing" },
+        ],
+      },
+    ];
     const site = { ...sample };
     payload.update.mockImplementation(({ data }) => Object.assign(site, data));
     payload.find.mockImplementation(({ collection }) => {
@@ -70,12 +80,22 @@ describe("public demo", () => {
     expect(payload.update).toHaveBeenCalledWith({
       collection: "websites",
       id: sample.id,
-      data: { primaryGoal },
+      data: { primaryGoal, savedSegments },
     });
     expect(await requireWebsitePageAccess(sample.publicId)).toMatchObject({
-      website: { primaryGoal },
+      website: { primaryGoal, savedSegments },
       canEdit: false,
     });
+  });
+
+  it("shows a signup and a drop-off for mobile email visits to pricing", () => {
+    const { events, sessions } = generateSampleTraffic("23");
+    const outcomes = sessions
+      .filter((s) => s.device_type === "mobile" && s.utm_medium === "email")
+      .map((s) => events.filter((e) => e.session_id === s.id))
+      .filter((steps) => steps.some((e) => e.url_path === "/pricing"))
+      .map((steps) => steps.some((e) => e.event_name === "signup"));
+    expect(outcomes).toEqual(expect.arrayContaining([true, false]));
   });
 
   it("includes plans on signups and campaign tags on landing pages", () => {
@@ -198,6 +218,7 @@ describe("public demo", () => {
     expect(await response.json()).toEqual({
       name: "Demo Website",
       domain: DEMO_DOMAIN,
+      savedSegments: [],
       shareId: null,
       canDeleteHistory: false,
     });
@@ -261,7 +282,13 @@ describe.each([undefined, "false"])("DEMO_MODE=%s", (mode) => {
     expect(payload.find).toHaveBeenCalledWith(
       expect.objectContaining({
         collection: "websites",
-        select: { publicId: true, name: true, domain: true, isActive: true },
+        select: {
+          publicId: true,
+          name: true,
+          domain: true,
+          isActive: true,
+          updatedAt: true,
+        },
         user: owner,
         overrideAccess: false,
         limit: 100,
