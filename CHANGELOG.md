@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.30](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.29...tidemeter-v0.1.30) (2026-12-30)
+
+
+### Features
+
+* add saved segments and funnel step analysis. ([ee23db0](https://github.com/tidemeter/tidemeter/commit/ee23db098d0c6bcc3e84f3474176d8d69717d9bf))
+
 ## [0.1.29](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.28...tidemeter-v0.1.29) (2026-12-29)
 
 
