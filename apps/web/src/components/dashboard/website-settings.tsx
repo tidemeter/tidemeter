@@ -11,6 +11,7 @@ import {
   Button,
   Spinner,
 } from "@tidemeter/ui";
+import { TrackingCode } from "./tracking-code";
 import {
   WebsitePrivacyFields,
   type PrivacySettings,
@@ -56,7 +57,6 @@ export function WebsiteSettings({
   const router = useRouter();
   const isReadOnly = isDemo || readOnly;
   const preview = isDemo ? demoSettings : undefined;
-  const [copied, setCopied] = useState(false);
   const [name, setName] = useState(preview?.name ?? "");
   const [domain, setDomain] = useState(preview?.domain ?? "");
   const [privacy, setPrivacy] = useState<PrivacySettings | undefined>(
@@ -127,15 +127,8 @@ export function WebsiteSettings({
     : typeof window !== "undefined"
       ? window.location.origin
       : "";
-  const trackingSnippet = `<script defer data-website-id="${publicId}" src="${origin}/t.js"></script>`;
   const shareUrl = shareId ? `${origin}/share/${shareId}` : null;
   const canDelete = canDeleteHistory && !isReadOnly;
-
-  function handleCopy() {
-    navigator.clipboard.writeText(trackingSnippet);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -327,47 +320,7 @@ export function WebsiteSettings({
         </CardContent>
       </Card>
 
-      {/* Tracking code */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Tracking Code</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <p className="mb-3 text-sm text-gray-600 dark:text-gray-300">
-            {isDemo ? (
-              "Example only. The demo uses sample data and does not collect visits."
-            ) : (
-              <>
-                Add this snippet to the{" "}
-                <code className="rounded bg-gray-100 px-1 py-0.5 text-xs dark:bg-gray-800">
-                  &lt;head&gt;
-                </code>{" "}
-                section of your website:
-              </>
-            )}
-          </p>
-          <div className="relative">
-            <pre className="overflow-x-auto rounded-lg bg-gray-900 p-4 text-sm text-gray-100">
-              <code>{trackingSnippet}</code>
-            </pre>
-            <Button
-              variant="secondary"
-              size="sm"
-              className="absolute right-2 top-2"
-              disabled={isDemo}
-              onClick={handleCopy}
-            >
-              {copied ? "Copied!" : "Copy"}
-            </Button>
-          </div>
-          {!isDemo && (
-            <p className="mt-3 text-sm text-gray-500 dark:text-gray-400">
-              By default, private and local visits are excluded. Event names are
-              tracked, and only allowed custom properties are stored.
-            </p>
-          )}
-        </CardContent>
-      </Card>
+      <TrackingCode publicId={publicId} origin={origin} isDemo={isDemo} />
 
       {/* Public sharing */}
       <Card>

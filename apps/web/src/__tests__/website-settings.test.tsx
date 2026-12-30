@@ -18,4 +18,6 @@ it("previews owner settings with read-only examples in the public demo", () => {
   expect(html).toContain("Delete history");
   expect(html).toMatch(/<fieldset[^>]*disabled/);
   expect(html).toMatch(/<input[^>]*id="delete-before"[^>]*disabled/);
+  expect(html).toMatch(/<button[^>]*disabled[^>]*>Copy script<\/button>/);
+  expect(html).toMatch(/<button[^>]*disabled[^>]*>Copy attribute<\/button>/);
 });

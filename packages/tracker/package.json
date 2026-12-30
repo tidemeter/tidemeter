@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./interactions": "./src/interactions.ts",
     "./privacy": "./src/privacy.ts"
   },
   "scripts": {

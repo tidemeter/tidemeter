@@ -34,6 +34,7 @@ describe("parseConfig", () => {
       websiteId: "site-123",
       hostUrl: "https://analytics.example.com",
       autoTrack: true,
+      trackOutbound: false,
       respectDnt: true,
       allowedDomains: undefined,
     });
@@ -64,6 +65,14 @@ describe("parseConfig", () => {
     expect(config.autoTrack).toBe(false);
   });
 
+  it("only enables outbound tracking with an explicit opt-in", () => {
+    const script = createScript({ "data-website-id": "site-123" });
+    script.setAttribute("data-track-outbound", "false");
+    expect(parseConfig(script)?.trackOutbound).toBe(false);
+    script.setAttribute("data-track-outbound", "true");
+    expect(parseConfig(script)?.trackOutbound).toBe(true);
+  });
+
   it("parses data-respect-dnt=false", () => {
     const script = createScript({
       "data-website-id": "site-123",
@@ -92,6 +101,7 @@ describe("shouldBlock", () => {
     websiteId: "site-123",
     hostUrl: "https://analytics.example.com",
     autoTrack: true,
+    trackOutbound: false,
     respectDnt: true,
   };
 

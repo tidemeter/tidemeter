@@ -20,6 +20,7 @@ export interface TrackerConfig {
   websiteId: string;
   hostUrl: string;
   autoTrack: boolean;
+  trackOutbound: boolean;
   respectDnt: boolean;
   allowedDomains?: string[];
 }
@@ -29,6 +30,7 @@ export function parseConfig(script: HTMLScriptElement): TrackerConfig | null {
   const hostUrl =
     script.getAttribute("data-host-url") || script.src.replace(/\/t\.js$/, "");
   const autoTrack = script.getAttribute("data-auto-track") !== "false";
+  const trackOutbound = script.getAttribute("data-track-outbound") === "true";
   const respectDnt = script.getAttribute("data-respect-dnt") !== "false";
   const allowedDomains = script
     .getAttribute("data-domains")
@@ -40,7 +42,14 @@ export function parseConfig(script: HTMLScriptElement): TrackerConfig | null {
     return null;
   }
 
-  return { websiteId, hostUrl, autoTrack, respectDnt, allowedDomains };
+  return {
+    websiteId,
+    hostUrl,
+    autoTrack,
+    trackOutbound,
+    respectDnt,
+    allowedDomains,
+  };
 }
 
 export function shouldBlock(
@@ -57,7 +66,7 @@ export function shouldBlock(
   }
 
   // Bot detection
-  if ((nav as any).webdriver) return true;
+  if (nav.webdriver) return true;
 
   return false;
 }

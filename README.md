@@ -102,6 +102,31 @@ Visit a page on the registered domain or one of its subdomains. Domain matching 
 
 **No pageviews yet?** Check the **Network** tab in your browser's developer tools. A successful `POST /api/collect` returns `202`. A `403` can mean the domain or Website ID doesn't match.
 
+### Track clicks and section views without writing JavaScript
+
+In **Website Settings → Tracking Code**, choose **Click** or **Visibility**, enter an event name and copy the attribute into the element's opening tag.
+
+```html
+<section data-tm-view="pricing_view">
+  <h2>Pricing</h2>
+  <a href="/signup" data-tm-click="signup_click">Start a trial</a>
+</section>
+```
+
+In **Goals**, compare how often visitors see pricing and click the signup link. By default, each click counts and a section counts once per page as soon as 1% enters the viewport in a visible tab. Keep a separate event for completed signups.
+
+Expand **Advanced options** to customize a view or attach properties to either event. For example, count a pricing view after 75% of the section stays on screen for 500 milliseconds and label clicks by plan.
+
+```html
+<section data-tm-view="pricing_view" data-tm-view-percent="75" data-tm-view-ms="500">
+  <a href="/signup" data-tm-click="signup_click" data-tm-prop-plan="pro">Try Pro</a>
+</section>
+```
+
+The timer restarts if visibility drops below the threshold or the visitor switches tabs. Add `plan` to **Allowed event properties** before collecting clicks to compare plans in **Goals**. The browser sends the property to the collector, so keep personal data out of the markup.
+
+To track outbound links, enable the option in **Tracking Code** and replace your site's script. Add `destination_domain` to **Allowed event properties** before collecting clicks to see hostnames in **Goals → outbound_click → Event properties**. The tracker sends only the destination hostname. A named click takes precedence over automatic outbound tracking.
+
 ### Custom events
 
 The tracker records pageviews automatically, including route changes in single-page apps that use the History API. To measure completed signups, call `track` after your app confirms the new account. Add `plan` to **Allowed event properties** for this website to include the plan in this example.
@@ -124,6 +149,7 @@ To investigate drop-off, filter by **Device is mobile**, **Channel is Email** an
 | `data-website-id` | Public ID from the site's tracking code | Required |
 | `data-host-url` | Base URL for the collection endpoint | Script origin |
 | `data-auto-track` | Track pageviews and History API navigation | `true` |
+| `data-track-outbound` | Count HTTP(S) link clicks outside the current hostname and the hosts listed in `data-domains` | `false` |
 | `data-respect-dnt` | Skip tracking when the browser signals Do Not Track | `true` |
 | `data-domains` | Comma-separated list of exact hostnames, matched case-insensitively | All hostnames |
 

@@ -1,8 +1,3 @@
-/**
- * TideMeter — Lightweight analytics tracking script
- * No cookies, privacy-first, ~3KB minified
- */
-
 import {
   type TrackPayload,
   parseConfig,
@@ -10,100 +5,61 @@ import {
   buildPayload,
   sendPayload,
 } from "./core";
-
-interface TideMeterAPI {
-  track: (
-    name?: string,
-    data?: Record<string, string | number | boolean>,
-  ) => void;
-  identify: (userId: string) => void;
-}
+import { observeViews, trackClick } from "./interactions";
 
 (function () {
   const script = document.currentScript as HTMLScriptElement | null;
   if (!script) return;
 
-  const parsed = parseConfig(script);
-  if (!parsed) return;
-  const config = parsed;
+  const config = parseConfig(script);
+  if (!config || shouldBlock(config, navigator, location.hostname)) return;
 
-  if (shouldBlock(config, navigator, location.hostname)) return;
-
-  const endpoint = `${config.hostUrl}/api/collect`;
-  let currentUrl = location.pathname + location.search;
+  const { websiteId, hostUrl } = config;
+  const endpoint = `${hostUrl}/api/collect`;
+  const pageUrl = () => location.pathname + location.search;
+  let currentUrl = pageUrl();
   let currentReferrer = document.referrer;
   let knownUserId: string | undefined;
 
-  function send(payload: TrackPayload): void {
-    sendPayload(endpoint, payload);
-  }
-
-  function trackPageview(): void {
-    send(
+  function track(name?: string, data?: TrackPayload["data"]): void {
+    sendPayload(
+      endpoint,
       buildPayload(
-        config.websiteId,
-        currentUrl,
+        websiteId,
+        pageUrl(),
         currentReferrer,
-        "pageview",
-        undefined,
+        name || "pageview",
+        name ? data : undefined,
         knownUserId,
       ),
     );
   }
 
-  function track(
-    name?: string,
-    data?: Record<string, string | number | boolean>,
-  ): void {
-    if (!name) {
-      trackPageview();
-      return;
-    }
-    send(
-      buildPayload(
-        config.websiteId,
-        currentUrl,
-        currentReferrer,
-        name,
-        data,
-        knownUserId,
-      ),
-    );
-  }
-
-  /**
-   * Link this anonymous visitor to a known user identity.
-   * Call this when the user logs in so their anonymous
-   * and authenticated activity can be merged.
-   */
   function identify(userId: string): void {
     if (!userId) return;
     knownUserId = userId;
-    // Send an identify event so the server can link identities
-    send(
-      buildPayload(
-        config.websiteId,
-        currentUrl,
-        currentReferrer,
-        "identify",
-        undefined,
-        knownUserId,
-      ),
-    );
+    track("identify");
   }
 
-  // SPA navigation tracking
+  // Capture before client-side routers change the page URL.
+  document.addEventListener(
+    "click",
+    (event) => trackClick(event.target, config, track),
+    true,
+  );
+  const resetViews = observeViews(track);
+
   function handleNavigation(): void {
-    const newUrl = location.pathname + location.search;
+    const newUrl = pageUrl();
     if (newUrl === currentUrl) return;
     currentReferrer = currentUrl;
     currentUrl = newUrl;
-    trackPageview();
+    track();
+    resetViews?.();
   }
 
   if (config.autoTrack) {
-    // Track initial pageview
-    trackPageview();
+    track();
 
     // Intercept pushState / replaceState for SPA support
     const originalPushState = history.pushState;
@@ -122,7 +78,5 @@ interface TideMeterAPI {
     window.addEventListener("popstate", handleNavigation);
   }
 
-  // Expose public API
-  const api: TideMeterAPI = { track, identify };
-  (window as any).tidemeter = api;
+  Object.assign(window, { tidemeter: { track, identify } });
 })();
