@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.32](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.31...tidemeter-v0.1.32) (2026-12-30)
+
+
+### Features
+
+* add dated notes to traffic charts. ([f5c4113](https://github.com/tidemeter/tidemeter/commit/f5c4113dae044e0fa96de15dae8a25927dac8c8b))
+* add optional weekly email reports and goal notifications. ([4dc1387](https://github.com/tidemeter/tidemeter/commit/4dc1387759534707cc5237dd30570640fb3a424e))
+
 ## [0.1.31](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.30...tidemeter-v0.1.31) (2026-12-30)
 
 
