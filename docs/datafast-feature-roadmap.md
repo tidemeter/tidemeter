@@ -68,7 +68,7 @@ This synthetic example illustrates how the new funnel filters work. Both [Postgr
 3. Assign one source per session using entry UTM source, then external referrer, then **Direct / unknown**. Keep sessions with missing tags. Calculate rates before truncating results, group the long tail under **Other**, and show sample sizes. The existing [top-row percentages](../packages/analytics/src/adapters/postgres.ts) answer a different question.
 4. Verify identical results on both databases with the demo case, repeat actions, missing tags, excluded parameters, two websites and a session boundary. Keep the tracker unchanged. Add a read-only demo goal, update the API and dashboard guides and test that shared links expose no new fields.
 
-**Measurement limit.** [Visitor IDs rotate daily and sessions use fixed half-hour blocks](../apps/web/src/lib/ingestion/processor.ts). A visit at 10:29 and signup at 10:31 can fall into different sessions. Label this report “Same-session conversion.” Use explicit, unambiguous account links for a later cross-day report. Preserve the cookieless default.
+**Measurement limit.** [Visitor IDs rotate at midnight UTC](../apps/web/src/lib/ingestion/processor.ts). [New sessions](../packages/analytics/drizzle/0002_active_sessions.coordinator.sql) start after 30 minutes of inactivity or a visitor ID change. A visit at 10:29 and signup at 10:31 now stay together. Historical fixed-block sessions retain their original IDs. Use explicit, unambiguous account links for a later cross-day report.
 
 ## Revenue release criteria
 
