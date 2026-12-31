@@ -110,8 +110,8 @@ export function WebsiteList({
                   <h3 className="font-semibold text-gray-900 group-hover:text-primary-600 dark:text-white dark:group-hover:text-primary-400">
                     {site.name}
                   </h3>
-                  <Badge variant={site.isActive ? "success" : "default"}>
-                    {site.isActive ? "Active" : "Inactive"}
+                  <Badge variant={site.isActive ? "default" : "warning"}>
+                    {site.isActive ? "Collection enabled" : "Collection disabled"}
                   </Badge>
                 </div>
                 <p className="mt-1.5 text-sm text-gray-500 dark:text-gray-400">

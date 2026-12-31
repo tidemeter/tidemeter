@@ -5,6 +5,7 @@
 import { defaultUrlRules, sanitizeUrl } from "./privacy";
 
 export interface TrackPayload {
+  tracker: true;
   websiteId: string;
   url: string;
   referrer: string;
@@ -14,6 +15,14 @@ export interface TrackPayload {
   name: string;
   data?: Record<string, string | number | boolean>;
   userId?: string;
+}
+
+interface TestPayload {
+  websiteId: string;
+  testId: string;
+  url: string;
+  name: string;
+  keys: string[];
 }
 
 export interface TrackerConfig {
@@ -26,29 +35,21 @@ export interface TrackerConfig {
 }
 
 export function parseConfig(script: HTMLScriptElement): TrackerConfig | null {
-  const websiteId = script.getAttribute("data-website-id");
-  const hostUrl =
-    script.getAttribute("data-host-url") || script.src.replace(/\/t\.js$/, "");
-  const autoTrack = script.getAttribute("data-auto-track") !== "false";
-  const trackOutbound = script.getAttribute("data-track-outbound") === "true";
-  const respectDnt = script.getAttribute("data-respect-dnt") !== "false";
-  const allowedDomains = script
-    .getAttribute("data-domains")
-    ?.split(",")
-    .map((domain) => domain.trim().toLowerCase());
-
-  if (!websiteId) {
+  const { dataset } = script;
+  if (!dataset.websiteId) {
     console.warn("[TideMeter] Missing data-website-id attribute");
     return null;
   }
 
   return {
-    websiteId,
-    hostUrl,
-    autoTrack,
-    trackOutbound,
-    respectDnt,
-    allowedDomains,
+    websiteId: dataset.websiteId,
+    hostUrl: dataset.hostUrl || script.src.replace(/\/t\.js(?:[?#].*)?$/, ""),
+    autoTrack: dataset.autoTrack !== "false",
+    trackOutbound: dataset.trackOutbound === "true",
+    respectDnt: dataset.respectDnt !== "false",
+    allowedDomains: dataset.domains
+      ?.split(",")
+      .map((domain) => domain.trim().toLowerCase()),
   };
 }
 
@@ -61,18 +62,39 @@ export function shouldBlock(
   if (config.respectDnt && nav.doNotTrack === "1") return true;
 
   // Domain check
-  if (config.allowedDomains && config.allowedDomains.length > 0) {
-    if (!config.allowedDomains.includes(hostname)) return true;
+  const domains = config.allowedDomains;
+  if (domains?.length && !domains.includes(hostname)) return true;
+
+  return !!nav.webdriver;
+}
+
+// Only null means live traffic. A broken test link must never create a visit.
+export function getTestId(key: string): string | null {
+  const marked =
+    location.hash.startsWith("#tm-test=") ||
+    new URLSearchParams(location.search).get("tm_test") === "1";
+  if (marked) {
+    const id = location.hash.match(/^#tm-test=([\w-]{32})$/)?.[1] ?? "";
+    saveTestId(key, id);
+    return id;
   }
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
 
-  // Bot detection
-  if (nav.webdriver) return true;
-
-  return false;
+export function saveTestId(key: string, id: string) {
+  try {
+    sessionStorage.setItem(key, id);
+  } catch {
+    // Storage can be blocked. Honor the marker on this page regardless.
+  }
 }
 
 // Query filtering can expand the URL when the remaining values are re-encoded.
-function trackingUrl(value: string, referrer = false) {
+export function trackingUrl(value: string, referrer = false) {
   const url = sanitizeUrl(value, defaultUrlRules, referrer);
   if (url.length <= 2048) return url;
   const path = url.split("?")[0];
@@ -90,6 +112,7 @@ export function buildPayload(
   // Website-specific rules run on the collector without a settings request.
   const url = trackingUrl(currentUrl);
   return {
+    tracker: true,
     websiteId,
     url,
     referrer: trackingUrl(currentReferrer, true),
@@ -102,19 +125,21 @@ export function buildPayload(
   };
 }
 
-export function sendPayload(endpoint: string, payload: TrackPayload): void {
-  const body = JSON.stringify(payload);
-  if (navigator.sendBeacon) {
-    navigator.sendBeacon(
-      endpoint,
-      new Blob([body], { type: "application/json" }),
-    );
-  } else {
-    fetch(endpoint, {
-      method: "POST",
-      body,
-      headers: { "Content-Type": "application/json" },
-      keepalive: true,
-    }).catch(() => {});
+export function sendPayload(
+  endpoint: string,
+  payload: TrackPayload | TestPayload,
+) {
+  const body = new Blob([JSON.stringify(payload)], { type: "application/json" });
+  // Beacons can include cookies and the unmasked page URL in HTTP headers.
+  if ("tracker" in payload && navigator.sendBeacon) {
+    navigator.sendBeacon(endpoint, body);
+    return;
   }
+  return fetch(endpoint, {
+    method: "POST",
+    body,
+    keepalive: true,
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+  }).catch(() => {});
 }

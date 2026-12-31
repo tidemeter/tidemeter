@@ -104,9 +104,24 @@ The tracking code includes your site's public Website ID and your server address
 ></script>
 ```
 
-Visit a page on the registered domain or one of its subdomains. Domain matching is case-insensitive. Wait a few seconds and refresh the dashboard. Private and loopback addresses are excluded by default. For local testing, set `EXCLUDE_PRIVATE_IPS=false` and restart the app.
+### Verify tracking
 
-**No pageviews yet?** Check the **Network** tab in your browser's developer tools. A successful `POST /api/collect` returns `202`. A `403` can mean the domain or Website ID doesn't match.
+The tracker is about **2.7 KB gzipped**. The updated Docker container serves the new `/t.js` automatically. Keep your standard snippet. If you host a separate copy on a CDN or your own site, replace it with `/t.js` from the upgraded server and purge stale caches. [Check your tracker upgrade](https://tidemeter.com/docs/tracker#upgrading-the-tracker) before using private tests.
+
+Open **Website Settings → Tracking status** and visit a page on the registered domain or a subdomain. **Collection enabled** means the site accepts requests. **Last saved pageview** confirms that a pageview reached the database. The panel checks every ten seconds for about two minutes while waiting for the first pageview. Use **Refresh** to check again.
+
+The panel shows the latest event marked by `t.js`, compares the latest stored hostname with the site's domain, and counts custom events and excluded property fields over the last 24 hours. TideMeter keeps only a count of the fields it drops. After an upgrade, script detection and exclusion counts depend on new data.
+
+**No pageviews yet?** Check the script address, website ID, Do Not Track, blocking extensions and content security policy. Private and loopback addresses are excluded by default. For local testing, set `EXCLUDE_PRIVATE_IPS=false` and restart the app. A `202` from `POST /api/collect` can mean a queued or excluded event. A domain or website mismatch returns `403` and a processing error returns `500`.
+
+### Try a private test
+
+1. Check for a recent **Tracking script → Detected** after a regular visit. Personal and team owners and global administrators can choose **Start private test** in **Tracking status**.
+2. Enter a page on the registered domain or a subdomain, then select **Open test page**. Keep the link private. Try a tracked action and return to Settings to see the last ten results, including masked paths, accepted property names and exclusion reasons.
+3. Keep the test in the same tab and origin. The test ID stays in that tab's `sessionStorage` until you close it. If storage is blocked, stay on the first page. Other tabs and origins can record normal traffic. Your site still processes real actions such as purchases.
+4. Close the test tab and choose **Stop test** to erase the results. Tests expire after ten minutes. An expired test tab stays isolated from live collection.
+
+The tracker sends test events to `/api/collect/test`. They never create pageviews, sessions, visitor links or goal completions. The test omits property values, URL queries, account IDs, page titles and referrers.
 
 ### Track clicks and section views without writing JavaScript
 
@@ -300,12 +315,12 @@ Open **Website Settings → Reports** to subscribe your account email. Both opti
 TideMeter runs migrations at runtime, on the first request that initializes Payload CMS. The Docker health check calls `/api/health` to trigger this step. You can use the same endpoint for Kubernetes startup and readiness probes.
 
 1. In production, Payload applies pending [versioned migrations](apps/web/src/migrations/) and records them in `payload_migrations`. Development uses schema push by default. Set `PAYLOAD_DB_PUSH=false` to test migrations in development.
-2. TideMeter applies the [session migration](packages/analytics/drizzle/0002_active_sessions.coordinator.sql) to the application database and the [PostgreSQL](packages/analytics/drizzle/) or [ClickHouse](packages/analytics/clickhouse/) event migrations to the analytics database. A PostgreSQL advisory lock coordinates replicas.
+2. TideMeter applies [session](packages/analytics/drizzle/0002_active_sessions.coordinator.sql) and [private test](packages/analytics/drizzle/0004_tracking_tests.coordinator.sql) migrations to the application database and the [PostgreSQL](packages/analytics/drizzle/) or [ClickHouse](packages/analytics/clickhouse/) event migrations to the analytics database. A PostgreSQL advisory lock coordinates replicas.
 3. If you enabled [demo mode](#demo-mode), TideMeter seeds the sample data.
 
 The first check can take longer while the database initializes. If initialization fails, `/api/health` returns `503`. Check the logs for `[payload:onInit]` errors and verify that the database role can create schema objects and owns the tables it needs to alter.
 
-When upgrading from fixed half-hour sessions, update all collectors. Visits spanning the rollout can split. All replicas need the same application database and `SESSION_SALT_SECRET`. Existing session IDs and blank hostnames are left unchanged. No tracker update is required.
+When upgrading from fixed half-hour sessions, update all collectors. Visits spanning the rollout can split. All replicas need the same application database and `SESSION_SALT_SECRET`. Existing session IDs and blank hostnames are left unchanged. Session assignment works with older scripts. [Script detection and private tests](#verify-tracking) require the updated tracker.
 
 ### Recover missing historical sessions (PostgreSQL)
 
@@ -403,6 +418,8 @@ Next.js app (dashboard, admin, REST API)
        |
        +-- Optional reports ----> Resend or SMTP
        |
+       +-- /api/collect/test ---> Application PostgreSQL (temporary test results)
+       |
        +-- /api/collect --------> Event buffer
                                        |
                                        v
@@ -412,7 +429,7 @@ Next.js app (dashboard, admin, REST API)
                                PostgreSQL or ClickHouse
 ```
 
-The app writes events in batches of 100 or every five seconds. Replicas share temporary session state in the application database, even with ClickHouse. At startup and every 30 minutes, TideMeter removes state with no activity for over an hour. This leaves time for delayed batches. PostgreSQL writes events and updates session totals in one transaction. ClickHouse calculates sessions from stored events when you open a report.
+The app writes events in batches of 100 or every five seconds. Replicas share temporary session state and private tests in the application database, even with ClickHouse. At startup and every 30 minutes, TideMeter removes expired tests and session state with no activity for over an hour. This leaves time for delayed batches. PostgreSQL writes events and updates session totals in one transaction. ClickHouse calculates sessions from stored events when you open a report.
 
 ### Project structure
 

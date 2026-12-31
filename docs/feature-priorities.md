@@ -31,7 +31,7 @@ I rated the first useful release for each audience from **1** (occasional use) t
 
 ## Two accuracy fixes implemented after this review
 
-**Distinguish subdomains.** The [collector](../apps/web/src/app/api/collect/route.ts#L210) now passes the validated origin hostname to the [processor](../apps/web/src/lib/ingestion/processor.ts). The dashboard shows a hostname breakdown and [filter](../apps/web/src/components/analytics/filter-bar.tsx#L41). Older blank hostnames remain unknown. [DataFast](https://datafa.st/docs/api/website/breakdowns/hostnames) and [Umami](https://docs.umami.is/docs/metric-definitions) both expose hostname data.
+**Distinguish subdomains.** The [collector](../apps/web/src/app/api/collect/handler.ts) now passes the validated origin hostname to the [processor](../apps/web/src/lib/ingestion/processor.ts). The dashboard shows a hostname breakdown and [filter](../apps/web/src/components/analytics/filter-bar.tsx#L41). Older blank hostnames remain unknown. [DataFast](https://datafa.st/docs/api/website/breakdowns/hostnames) and [Umami](https://docs.umami.is/docs/metric-definitions) both expose hostname data.
 
 **Preserve a visit across a clock boundary.** An arrival from a newsletter at 10:29 and signup at 10:31 used to fall in different sessions. The [session coordinator](../packages/analytics/drizzle/0002_active_sessions.coordinator.sql) now uses [30 minutes of inactivity](https://plausible.io/docs/metrics-definitions) within the existing daily anonymous identity. Both stores retain the original campaign across clock boundaries. Previous session IDs stay unchanged.
 
@@ -41,7 +41,7 @@ These are documented product capabilities. The table names paid or hosted featur
 
 | User question | TideMeter today | DataFast | Umami | Plausible |
 | --- | --- | --- | --- | --- |
-| Is tracking working? | [Manual visit, refresh and browser tools](../README.md#add-your-first-website) | [Script and framework guides](https://datafa.st/docs/getting-started) | [Install and check for a visit](https://docs.umami.is/docs/collect-data) | [Automatic check and test traffic excluded from stats](https://plausible.io/docs/troubleshoot-integration) |
+| Is tracking working? | [Saved tracking signals and private tests](../README.md#verify-tracking) | [Script and framework guides](https://datafa.st/docs/getting-started) | [Install and check for a visit](https://docs.umami.is/docs/collect-data) | [Automatic check and test traffic excluded from stats](https://plausible.io/docs/troubleshoot-integration) |
 | Did this release help? | [Goal summary and previous-period tables](../apps/web/src/components/analytics/goals-dashboard.tsx), [notes on traffic](../apps/web/src/components/analytics/traffic-chart.tsx), [preset dates](../packages/ui/src/date-range-picker.tsx#L134) | [Conversion trends](https://datafa.st/changelog/metric-trend-charts) and [GitHub commits](https://datafa.st/docs/github-integration) | [Period and year comparisons](https://docs.umami.is/docs/compare) | [Custom comparison periods](https://plausible.io/docs/compare-stats) and [filtered CSV](https://plausible.io/docs/export-stats) |
 | Which signups were confirmed? | [Browser events](../packages/tracker/src/index.ts#L24) and success pages. Stats require [user access](../apps/web/src/lib/auth.ts#L25). | [Backend goals](https://datafa.st/docs/api/website/goals/create) and [website keys](https://datafa.st/docs/api/authentication) | [Node client](https://docs.umami.is/docs/api/node-client) | [Server events API](https://plausible.io/docs/events-api) |
 | Which source earned money? | An event can carry allowed properties. There is no payment reconciliation or revenue report. | [Payment providers](https://datafa.st/docs/connect-payment-provider) and [Stripe Checkout attribution](https://datafa.st/docs/stripe-checkout-api) | [Revenue events](https://docs.umami.is/docs/revenue) and [Cloud payment and refund imports](https://docs.umami.is/docs/cloud/payment-providers) | [Monetary values on events, Business plan](https://plausible.io/docs/ecommerce-revenue-tracking) |
@@ -53,11 +53,9 @@ These are documented product capabilities. The table names paid or hosted featur
 
 ### 1. Confirm the first saved pageview
 
-[New sites start enabled](../apps/web/src/components/dashboard/add-website-dialog.tsx#L65-L69). A [202 response](../apps/web/src/app/api/collect/route.ts#L231-L250) is possible after an [IP or bot exclusion](../apps/web/src/lib/ingestion/processor.ts#L81-L90) and before a [buffered write](../apps/web/src/lib/ingestion/buffer.ts#L56-L71). An owner looking at an empty dashboard has little evidence about which step succeeded.
+**Implemented after this review.** [Tracking status](../README.md#verify-tracking) separates the collection setting from saved pageviews and script signals. The panel compares the last observed hostname with the registered domain and shows 24-hour counts for custom events and excluded properties. A [202 response](../apps/web/src/app/api/collect/handler.ts) can still mean an excluded request or a queued write.
 
-- Show **Waiting for first pageview**, **Last saved 2 minutes ago** or **Tracking disabled**. Keep the enabled setting separate from delivery status.
-- Then let the owner open their site and try a goal. In a short-lived private test, show the masked path, accepted property names and any server-observed exclusion. Keep test visits out of production reports and respect Do Not Track. If no request arrived, offer checks for the snippet, browser settings and content policy. The server cannot tell which one blocked it.
-- Test with a valid install, an excluded IP, an unapproved property and a delayed write. Success means the owner can tell what happened without inspecting network requests or logs.
+Owners can [open a private test](../README.md#try-a-private-test) to see masked paths, accepted property names, excluded field counts and server-side exclusion reasons. Test events stay out of traffic, goals and identity links. If no request arrives, check the installed script and browser settings.
 
 ### 2. Explain a change in conversions
 
@@ -77,7 +75,7 @@ For reliable comparisons, join both periods by source before taking the top rows
 
 ### 3. Count outcomes the backend can confirm
 
-Start with a confirmed signup or newsletter subscription. TideMeter has [API key records](../apps/web/src/payload/collections/api-keys.ts) and a browser collector that [requires a matching origin](../apps/web/src/app/api/collect/route.ts#L201-L227). Give the backend a separate site-scoped permission to write conversions. Support revocation, retries with the same event ID and a short-lived visit reference. Keep browser clicks distinct from confirmed results. Count unmatched results separately.
+Start with a confirmed signup or newsletter subscription. TideMeter has [API key records](../apps/web/src/payload/collections/api-keys.ts) and a browser collector that [requires a matching origin](../apps/web/src/app/api/collect/handler.ts). Give the backend a separate site-scoped permission to write conversions. Support revocation, retries with the same event ID and a short-lived visit reference. Keep browser clicks distinct from confirmed results. Count unmatched results separately.
 
 Then add one payment provider. Verify Stripe notifications, deduplicate payments and refunds, separate currencies and show how much revenue could be linked to a visit. Keep financials private by default. Preserve daily ID rotation and the [limits of cookieless attribution](https://datafa.st/docs/gdpr-cookieless-tracking). The [earlier payment acceptance tests](datafast-feature-roadmap.md#revenue-release-criteria) still apply.
 

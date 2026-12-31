@@ -6,6 +6,7 @@ import {
   text,
   timestamp,
   integer,
+  smallint,
   boolean,
   jsonb,
   index,
@@ -29,6 +30,18 @@ export const activeSessions = analyticsSchema.table(
     primaryKey({ columns: [table.websiteId, table.visitorId, table.sessionId] }),
     index("idx_active_sessions_last_seen").on(table.lastSeenAt),
   ],
+);
+
+export const trackingTests = analyticsSchema.table(
+  "tracking_tests",
+  {
+    websiteId: varchar("website_id", { length: 64 }).notNull(),
+    userId: varchar("user_id", { length: 64 }).notNull(),
+    testId: varchar("test_id", { length: 32 }).notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    events: jsonb("events").notNull().default([]),
+  },
+  (table) => [primaryKey({ columns: [table.websiteId, table.userId] })],
 );
 
 export const pageEvents = analyticsSchema.table(
@@ -73,6 +86,8 @@ export const pageEvents = analyticsSchema.table(
     pageTitle: varchar("page_title", { length: 512 }).notNull().default(""),
     hostname: varchar("hostname", { length: 512 }).notNull().default(""),
     customData: jsonb("custom_data"),
+    tracker: boolean("tracker").notNull().default(false),
+    excludedProperties: smallint("excluded_properties").notNull().default(0),
   },
   (table) => [
     index("idx_page_events_website_ts").on(table.websiteId, table.timestamp),

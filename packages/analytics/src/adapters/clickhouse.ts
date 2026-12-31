@@ -6,6 +6,7 @@ import type {
   StatsQuery,
   StatsFilter,
   StatsResult,
+  TrackingStatus,
   TimeSeriesResult,
   TimeInterval,
   BreakdownResult,
@@ -308,6 +309,8 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
       page_title: e.pageTitle || "",
       hostname: e.hostname || "",
       custom_data: JSON.stringify(e.customData || {}),
+      tracker: e.tracker ? 1 : 0,
+      excluded_properties: e.excludedProperties ?? 0,
     }));
 
     await this.client.insert({
@@ -613,6 +616,48 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
 
     const rows = await result.json<{ count: string }>();
     return Number(rows[0]?.count ?? 0);
+  }
+
+  async getTrackingStatus(
+    websiteId: string,
+    since: Date,
+  ): Promise<TrackingStatus> {
+    const result = await this.client.query({
+      query: `
+        WITH toInt64(timestamp) * 1000 + millisecond AS event_ms,
+          event_ms >= {sinceMillis:Int64} AS recent
+        SELECT
+          maxOrNullIf(event_ms, event_name = 'pageview') AS last_pageview_ms,
+          maxOrNullIf(event_ms, tracker = 1) AS last_tracker_ms,
+          nullIf(argMaxIf(hostname, (event_ms, id),
+            hostname != '' AND event_name != 'identify'), '') AS last_hostname,
+          countIf(recent AND event_name NOT IN ('pageview', 'identify')) AS custom_events,
+          sumIf(excluded_properties, recent) AS excluded_properties
+        FROM page_events
+        WHERE website_id = {websiteId:UUID}
+      `,
+      query_params: {
+        websiteId: websiteUUID(websiteId),
+        sinceMillis: since.getTime(),
+      },
+      format: "JSONEachRow",
+    });
+    const [row] = await result.json<{
+      last_pageview_ms: string | null;
+      last_tracker_ms: string | null;
+      last_hostname: string | null;
+      custom_events: string;
+      excluded_properties: string;
+    }>();
+    const asDate = (ms: string | null) =>
+      ms === null ? null : new Date(Number(ms));
+    return {
+      lastPageviewAt: asDate(row.last_pageview_ms),
+      lastTrackerAt: asDate(row.last_tracker_ms),
+      lastHostname: row.last_hostname,
+      customEvents: Number(row.custom_events),
+      excludedProperties: Number(row.excluded_properties),
+    };
   }
 
   // ── User Journey Methods ─────────────────────────────────────────

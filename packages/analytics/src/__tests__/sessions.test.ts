@@ -136,6 +136,73 @@ const databases = [
 
 for (const { type, url } of databases) {
   it.skipIf(!url)(
+    `${type} reports a site's latest tracking signals and recent counts`,
+    async () => {
+      const repo = await createAnalyticsRepository(
+        type === "postgresql" ? { type, url } : { type, clickhouseUrl: url },
+      );
+      const visit = { websiteId: randomUUID(), sessionId: randomUUID() };
+      const other = { websiteId: randomUUID(), sessionId: randomUUID() };
+      const signup = { ...visit, eventName: "signup" };
+      const since = new Date(start + 500);
+      const empty = {
+        lastPageviewAt: null,
+        lastTrackerAt: null,
+        lastHostname: null,
+        customEvents: 0,
+        excludedProperties: 0,
+      };
+      try {
+        expect(await repo.getTrackingStatus(visit.websiteId, since)).toEqual(empty);
+
+        // A legacy event can lack both the hostname and the script marker.
+        await repo.insertEvents([
+          event(0.6, "/", { ...signup, hostname: "" }),
+          event(1, "/", { ...other, tracker: true, excludedProperties: 32 }),
+          event(2, "/", { ...other, eventName: "signup" }),
+        ]);
+        expect(await repo.getTrackingStatus(visit.websiteId, since)).toEqual({
+          ...empty,
+          customEvents: 1,
+        });
+
+        // Count only recent events, but keep the latest known signals even
+        // if they predate the cutoff or arrive in a later batch.
+        await repo.insertEvents([
+          event(0.321, "/", { ...visit, tracker: true, excludedProperties: 1 }),
+          event(0.32, "/", visit),
+          event(0.499, "/", { ...signup, tracker: true, excludedProperties: 2 }),
+          event(0.5, "/", {
+            ...signup,
+            hostname: "app.example.com",
+            excludedProperties: 3,
+          }),
+          event(0.7, "/", { ...visit, eventName: "identify" }),
+        ]);
+        const latest = {
+          lastPageviewAt: new Date(start + 321),
+          lastTrackerAt: new Date(start + 499),
+          lastHostname: "app.example.com",
+        };
+        expect(await repo.getTrackingStatus(visit.websiteId, since)).toEqual({
+          ...latest,
+          customEvents: 2,
+          excludedProperties: 3,
+        });
+        expect(
+          await repo.getTrackingStatus(visit.websiteId, dateRange.from),
+        ).toEqual({
+          ...latest,
+          customEvents: 3,
+          excludedProperties: 6,
+        });
+      } finally {
+        await repo.close();
+      }
+    },
+  );
+
+  it.skipIf(!url)(
     `${type} aligns chart dates with UTC days, Mondays and month starts`,
     async () => {
       const repo = await createAnalyticsRepository(

@@ -30,7 +30,7 @@ export function TrackingCode({ publicId, origin, isDemo }: Props) {
   const script = `<script defer data-website-id="${publicId}"${outboundOption} src="${origin}/t.js"></script>`;
 
   return (
-    <Card>
+    <Card id="tracking-code" className="scroll-mt-20">
       <CardHeader>
         <CardTitle>Tracking Code</CardTitle>
       </CardHeader>

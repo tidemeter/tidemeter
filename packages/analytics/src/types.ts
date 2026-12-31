@@ -30,6 +30,9 @@ export interface PageEvent {
   pageTitle: string;
   hostname: string;
   customData?: Record<string, string | number | boolean>;
+  tracker?: boolean;
+  /** Count of discarded properties. No excluded keys or values are stored. */
+  excludedProperties?: number;
 }
 
 export interface Session {
@@ -84,6 +87,14 @@ export interface StatsResult {
   bounceRate: number;
   avgDuration: number;
   viewsPerVisit: number;
+}
+
+export interface TrackingStatus {
+  lastPageviewAt: Date | null;
+  lastTrackerAt: Date | null;
+  lastHostname: string | null;
+  customEvents: number;
+  excludedProperties: number;
 }
 
 export interface TimeSeriesPoint {
@@ -358,6 +369,8 @@ export interface AnalyticsRepository {
     limit?: number,
   ): Promise<BreakdownResult>;
   getActiveVisitors(websiteId: string, minutes?: number): Promise<number>;
+  /** Latest signals across retained history and counts since the inclusive cutoff. */
+  getTrackingStatus(websiteId: string, since: Date): Promise<TrackingStatus>;
   getGoalOptions(query: StatsQuery): Promise<GoalOptions>;
   /** Counts in goal order, even when the visit's pageview predates the alert window. */
   countGoalCompletions(

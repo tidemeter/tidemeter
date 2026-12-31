@@ -530,6 +530,8 @@ export function generateSampleTraffic(websiteId: string) {
           url_path: step.path,
           page_title: step.title,
           hostname: DEMO_DOMAIN,
+          tracker: true,
+          excluded_properties: step.eventName === "signup" ? 1 : 0,
           referrer_domain: p === 0 ? referrer : "",
           utm_source: p === 0 ? (utm?.source ?? "") : "",
           utm_medium: p === 0 ? (utm?.medium ?? "") : "",

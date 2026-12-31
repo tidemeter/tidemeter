@@ -49,9 +49,9 @@ describe("parseConfig", () => {
     expect(config.hostUrl).toBe("https://custom.host.com");
   });
 
-  it("falls back to script src for host URL", () => {
+  it("derives the collector URL from a versioned script URL", () => {
     const script = createScript({ "data-website-id": "site-123" });
-    script.src = "https://cdn.example.com/t.js";
+    script.src = "https://cdn.example.com/t.js?v=2";
     const config = parseConfig(script)!;
     expect(config.hostUrl).toBe("https://cdn.example.com");
   });
@@ -194,6 +194,7 @@ describe("buildPayload", () => {
       "pageview",
     );
     expect(payload).toEqual({
+      tracker: true,
       websiteId: "site-123",
       url: "/about",
       referrer: "https://google.com/",
@@ -286,6 +287,7 @@ describe("buildPayload", () => {
 describe("sendPayload", () => {
   const endpoint = "https://analytics.example.com/api/collect";
   const payload = {
+    tracker: true as const,
     websiteId: "site-123",
     url: "/",
     referrer: "",
@@ -321,9 +323,10 @@ describe("sendPayload", () => {
 
     expect(fetchSpy).toHaveBeenCalledWith(endpoint, {
       method: "POST",
-      body: JSON.stringify(payload),
-      headers: { "Content-Type": "application/json" },
+      body: expect.objectContaining({ type: "application/json" }),
       keepalive: true,
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
     });
 
     vi.unstubAllGlobals();

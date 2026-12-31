@@ -14,6 +14,7 @@ import {
 import type { ReportSettings } from "@/lib/reports/settings";
 import { ReportSettingsForm } from "./report-settings";
 import { TrackingCode } from "./tracking-code";
+import { TrackingStatus } from "./tracking-status";
 import {
   WebsitePrivacyFields,
   type PrivacySettings,
@@ -71,6 +72,7 @@ export function WebsiteSettings({
   const [currentIp, setCurrentIp] = useState(preview?.currentIp ?? null);
   const [loading, setLoading] = useState(!isDemo);
   const [saving, setSaving] = useState(false);
+  const [revision, setRevision] = useState(0);
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [canDeleteHistory, setCanDeleteHistory] = useState(false);
@@ -162,6 +164,7 @@ export function WebsiteSettings({
         );
       }
       savedSettings.current = current;
+      setRevision((value) => value + 1);
       setMessage({ type: "success", text: "Settings saved successfully." });
     } catch (err) {
       setMessage({
@@ -265,6 +268,8 @@ export function WebsiteSettings({
           {message.text}
         </div>
       )}
+
+      <TrackingStatus publicId={publicId} isDemo={isDemo} revision={revision} />
 
       {/* General info */}
       <Card>
@@ -432,7 +437,11 @@ export function WebsiteSettings({
         </CardHeader>
         <CardContent>
           {(isDemo || canDelete) && (
-            <DeleteHistory publicId={publicId} isDemo={isDemo} />
+            <DeleteHistory
+              publicId={publicId}
+              isDemo={isDemo}
+              onDeleted={() => setRevision((value) => value + 1)}
+            />
           )}
           <div className="flex items-center justify-between">
             <div>
@@ -485,9 +494,11 @@ export function WebsiteSettings({
 function DeleteHistory({
   publicId,
   isDemo,
+  onDeleted,
 }: {
   publicId: string;
   isDemo: boolean;
+  onDeleted: () => void;
 }) {
   const [before, setBefore] = useState(isDemo ? demoSettings.deleteBefore : "");
   const [pending, setPending] = useState(false);
@@ -516,6 +527,7 @@ function DeleteHistory({
       if (!response.ok) throw new Error();
       setStatus(`Deleted analytics before ${before} UTC.`);
       setBefore("");
+      onDeleted();
     } catch {
       setStatus(
         "Could not finish deleting history. Check permissions and retry.",

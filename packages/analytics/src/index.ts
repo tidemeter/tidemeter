@@ -6,6 +6,7 @@ export type {
   StatsFilter,
   StatsQuery,
   StatsResult,
+  TrackingStatus,
   TimeSeriesPoint,
   TimeInterval,
   TimeSeriesResult,

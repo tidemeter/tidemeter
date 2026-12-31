@@ -27,6 +27,7 @@ import type {
   StatsQuery,
   StatsFilter,
   StatsResult,
+  TrackingStatus,
   TimeSeriesResult,
   TimeInterval,
   BreakdownResult,
@@ -610,6 +611,46 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     return Number(result[0]?.count ?? 0);
   }
 
+  async getTrackingStatus(
+    websiteId: string,
+    since: Date,
+  ): Promise<TrackingStatus> {
+    // Keep the counts bounded by the cutoff. Each latest signal can use
+    // the site/timestamp index independently of the others.
+    const [row] = await this.db.execute<{
+      last_pageview_at: string | null;
+      last_tracker_at: string | null;
+      last_hostname: string | null;
+      custom_events: string;
+      excluded_properties: string;
+    }>(sql`
+      SELECT (
+        SELECT max("timestamp") FROM ${pageEvents}
+        WHERE website_id = ${websiteId} AND event_name = 'pageview'
+      ) AS last_pageview_at, (
+        SELECT max("timestamp") FROM ${pageEvents}
+        WHERE website_id = ${websiteId} AND tracker
+      ) AS last_tracker_at, (
+        SELECT hostname FROM ${pageEvents}
+        WHERE website_id = ${websiteId} AND hostname <> '' AND event_name <> 'identify'
+        ORDER BY "timestamp" DESC, id DESC LIMIT 1
+      ) AS last_hostname,
+        count(*) FILTER (WHERE event_name NOT IN ('pageview', 'identify')) AS custom_events,
+        coalesce(sum(excluded_properties), 0) AS excluded_properties
+      FROM ${pageEvents}
+      WHERE website_id = ${websiteId} AND ${gte(pageEvents.timestamp, since)}
+    `);
+    return {
+      lastPageviewAt: row.last_pageview_at
+        ? new Date(row.last_pageview_at)
+        : null,
+      lastTrackerAt: row.last_tracker_at ? new Date(row.last_tracker_at) : null,
+      lastHostname: row.last_hostname,
+      customEvents: Number(row.custom_events),
+      excludedProperties: Number(row.excluded_properties),
+    };
+  }
+
   // ── User Journey Methods ──────────────────────────────────────────
 
   async linkVisitorIdentity(
@@ -1153,6 +1194,8 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
       pageTitle: event.pageTitle || "",
       hostname: event.hostname || "",
       customData: event.customData || null,
+      tracker: event.tracker ?? false,
+      excludedProperties: event.excludedProperties ?? 0,
     };
   }
 }

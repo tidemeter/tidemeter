@@ -15,21 +15,25 @@ import { normalizeIp, trafficExclusions } from "./ip";
 
 let isExcluded: ReturnType<typeof trafficExclusions>;
 
-interface CollectPayload {
-  websiteId: string;
-  originHost: string;
+export interface EventContext {
   url: string;
-  referrer: string;
-  title: string;
-  screen: string;
-  language: string;
   name: string;
-  data?: Record<string, string | number | boolean>;
-  userId?: string;
   ip: string;
   excludedIps?: BlockList;
   rules?: PrivacyRules;
   userAgent: string;
+}
+
+interface CollectPayload extends EventContext {
+  websiteId: string;
+  originHost: string;
+  referrer: string;
+  title: string;
+  screen: string;
+  language: string;
+  data?: Record<string, string | number | boolean>;
+  tracker?: boolean;
+  userId?: string;
 }
 
 // Bot detection patterns
@@ -68,17 +72,28 @@ function optionalField(value: string | null | undefined, limit: number) {
   return value && value.length <= limit && !value.includes("\0") ? value : "";
 }
 
-export async function processEvent(payload: CollectPayload): Promise<void> {
+// Both paths make the same privacy decision. A test ends here, before GeoIP,
+// visitor hashing, identity linking and the production event buffer.
+export function inspectEvent(payload: EventContext) {
   isExcluded ??= trafficExclusions();
   const ip = normalizeIp(payload.ip);
-  if (isExcluded(ip, payload.excludedIps) || isBot(payload.userAgent)) return;
+  if (isExcluded(ip, payload.excludedIps)) return "excluded-ip";
+  if (isBot(payload.userAgent)) return "bot";
 
   const rules = payload.rules ?? privacyRules();
-  const identify = payload.name === "identify";
   const url = sanitizeUrl(payload.url, rules);
   const page = new URL(url, "https://local.invalid");
-  if (!identify && (!url || page.pathname.length > 2048)) return;
+  if (payload.name !== "identify" && (!url || page.pathname.length > 2048)) {
+    return "invalid-url";
+  }
+  return { ip, page, rules, url };
+}
 
+export async function processEvent(payload: CollectPayload): Promise<void> {
+  const inspected = inspectEvent(payload);
+  if (typeof inspected === "string") return;
+  const { ip, page, rules, url } = inspected;
+  const identify = payload.name === "identify";
   const geo = identify ? null : await lookupGeo(ip);
   // Keep timestamping and enqueueing synchronous across a UTC day boundary.
   const now = new Date();
@@ -94,6 +109,7 @@ export async function processEvent(payload: CollectPayload): Promise<void> {
     const ua = new UAParser(payload.userAgent);
     const browser = ua.getBrowser();
     const os = ua.getOS();
+    const customData = allowedProperties(payload.data, rules);
 
     eventBuffer.add({
       websiteId: payload.websiteId,
@@ -123,7 +139,11 @@ export async function processEvent(payload: CollectPayload): Promise<void> {
       pageTitle: url === payload.url ? optionalField(payload.title, 512) : "",
       // Only the collector's Origin check establishes the page hostname.
       hostname: optionalField(payload.originHost, 512),
-      customData: allowedProperties(payload.data, rules),
+      tracker: payload.tracker === true,
+      customData,
+      excludedProperties:
+        Object.keys(payload.data ?? {}).length -
+        Object.keys(customData ?? {}).length,
     });
   }
   if (payload.userId) {
@@ -135,6 +155,7 @@ export async function processEvent(payload: CollectPayload): Promise<void> {
         payload.userId,
       );
     } catch {
+      if (identify) throw new Error("Identity link failed");
       console.error("[processor] Failed to link visitor identity");
     }
   }

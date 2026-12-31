@@ -80,8 +80,14 @@ export function startSessionCleanup() {
       // Allow an extra half hour for delayed flushes and retries, even when
       // analytics history retention is disabled.
       await deleteSessionStateBefore(null, new Date(Date.now() - 60 * 60_000));
+      const pool = await getSessionPool();
+      await pool.query(
+        "DELETE FROM analytics.tracking_tests WHERE expires_at <= now()",
+      );
     } catch {
-      console.error("[analytics] Could not remove expired session state.");
+      console.error(
+        "[analytics] Could not remove expired sessions or tracking tests.",
+      );
     }
   }
   timer = setInterval(cleanup, 30 * 60_000);

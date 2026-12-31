@@ -29,6 +29,7 @@ export default async function WebsiteSettingsPage({ params }: Props) {
 
   return (
     <WebsiteSettings
+      key={access.publicId}
       publicId={access.publicId}
       isReadOnly={!access.canEdit}
       isDemo={isDemoMode()}

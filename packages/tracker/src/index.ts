@@ -2,6 +2,9 @@ import {
   type TrackPayload,
   parseConfig,
   shouldBlock,
+  getTestId,
+  saveTestId,
+  trackingUrl,
   buildPayload,
   sendPayload,
 } from "./core";
@@ -15,6 +18,9 @@ import { observeViews, trackClick } from "./interactions";
   if (!config || shouldBlock(config, navigator, location.hostname)) return;
 
   const { websiteId, hostUrl } = config;
+  const testKey = `tm-test:${websiteId}`;
+  let testId = getTestId(testKey);
+  if (testId === "") return;
   const endpoint = `${hostUrl}/api/collect`;
   const pageUrl = () => location.pathname + location.search;
   let currentUrl = pageUrl();
@@ -22,6 +28,24 @@ import { observeViews, trackClick } from "./interactions";
   let knownUserId: string | undefined;
 
   function track(name?: string, data?: TrackPayload["data"]): void {
+    if (testId !== null) {
+      if (!testId || name === "identify") return;
+      sendPayload(`${endpoint}/test`, {
+        websiteId,
+        testId,
+        url: trackingUrl(location.pathname),
+        name: name ?? "pageview",
+        keys: Object.keys(data ?? {}),
+      })?.then((response) => {
+        if (response?.status === 404) {
+          // Keep this tab isolated after Stop or expiry, including on reload.
+          testId = "";
+          saveTestId(testKey, testId);
+        }
+      });
+      return;
+    }
+
     sendPayload(
       endpoint,
       buildPayload(
@@ -36,7 +60,7 @@ import { observeViews, trackClick } from "./interactions";
   }
 
   function identify(userId: string): void {
-    if (!userId) return;
+    if (!userId || testId !== null) return;
     knownUserId = userId;
     track("identify");
   }
@@ -62,20 +86,18 @@ import { observeViews, trackClick } from "./interactions";
     track();
 
     // Intercept pushState / replaceState for SPA support
-    const originalPushState = history.pushState;
-    const originalReplaceState = history.replaceState;
-
-    history.pushState = function (...args) {
-      originalPushState.apply(this, args);
-      handleNavigation();
-    };
-
-    history.replaceState = function (...args) {
-      originalReplaceState.apply(this, args);
-      handleNavigation();
-    };
+    for (const method of ["pushState", "replaceState"] as const) {
+      const original = history[method];
+      history[method] = function (...args) {
+        original.apply(this, args);
+        handleNavigation();
+      };
+    }
 
     window.addEventListener("popstate", handleNavigation);
+  } else if (testId) {
+    // Detect the script even when automatic pageviews are turned off.
+    track("");
   }
 
   Object.assign(window, { tidemeter: { track, identify } });

@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS tidemeter_analytics.page_events (
     screen_size LowCardinality(String) DEFAULT '',
     page_title String DEFAULT '',
     hostname LowCardinality(String) DEFAULT '',
+    tracker UInt8 DEFAULT 0,
+    excluded_properties UInt8 DEFAULT 0,
     custom_data String DEFAULT '{}'
 )
 ENGINE = MergeTree()

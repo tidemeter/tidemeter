@@ -415,6 +415,10 @@ async function main() {
       hostname VARCHAR(512) NOT NULL DEFAULT '',
       custom_data JSONB
     )`;
+  await sql`
+    ALTER TABLE analytics.page_events
+      ADD COLUMN IF NOT EXISTS tracker BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS excluded_properties SMALLINT NOT NULL DEFAULT 0`;
 
   await sql`
     CREATE TABLE IF NOT EXISTS analytics.sessions (
@@ -653,6 +657,8 @@ async function main() {
             visitor_id: visitorId,
             timestamp: ts,
             event_name: step.eventName || "pageview",
+            tracker: true,
+            excluded_properties: step.eventName === "signup" ? 1 : 0,
             url_path: step.path,
             url_query: "",
             referrer_path: "",
@@ -697,15 +703,18 @@ async function main() {
             sessionStart.getTime() + p * (10000 + Math.random() * 120000),
           );
 
+          const eventName =
+            isIdentified && p > 0 && Math.random() < 0.2
+              ? pick(["signup", "download", "add_to_cart", "checkout"])
+              : "pageview";
           events.push({
             website_id: String(websiteId),
             session_id: sessionId,
             visitor_id: visitorId,
             timestamp: ts,
-            event_name:
-              isIdentified && p > 0 && Math.random() < 0.2
-                ? pick(["signup", "download", "add_to_cart", "checkout"])
-                : "pageview",
+            event_name: eventName,
+            tracker: true,
+            excluded_properties: eventName === "signup" ? 1 : 0,
             url_path: page.path,
             url_query: "",
             referrer_path: "",
