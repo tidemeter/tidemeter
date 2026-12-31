@@ -110,8 +110,8 @@ const identifiedVisitors = `
   HAVING min(user_id) = max(user_id) AND trimBoth(min(user_id)) != ''
 `;
 
-// Read complete 30-minute blocks at both edges. Count matching pageviews
-// separately so a filter never shortens a visit or changes its bounce status.
+// Active visits can span hours, but anonymous IDs rotate at UTC midnight.
+// Read full edge days for attribution and count only in-range matches below.
 function sessionQuery({
   byVisitor = false,
   allTime = false,
@@ -121,8 +121,8 @@ function sessionQuery({
   const range = allTime
     ? ""
     : `
-      AND e.timestamp >= toStartOfInterval({from:DateTime}, INTERVAL 30 MINUTE, 'UTC')
-      AND e.timestamp < toStartOfInterval({to:DateTime}, INTERVAL 30 MINUTE, 'UTC') + INTERVAL 30 MINUTE`;
+      AND e.timestamp >= toStartOfInterval({from:DateTime}, INTERVAL 1 DAY, 'UTC')
+      AND e.timestamp < toStartOfInterval({to:DateTime}, INTERVAL 1 DAY, 'UTC') + INTERVAL 1 DAY`;
   const visitor = byVisitor
     ? "AND e.visitor_id IN ({visitorIds:Array(String)})"
     : "";
@@ -588,7 +588,7 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
             SELECT id, visitor_id FROM (${scope.visits})
           )
           AND has({allowed:Array(String)}, property.1)
-          AND JSONType(property.2) IN ('String', 'Int64', 'UInt64', 'Float64', 'Bool')
+          AND JSONType(property.2) IN ('String', 'Int64', 'UInt64', 'Double', 'Bool')
         GROUP BY name, value
         ORDER BY name, completions DESC, value
         LIMIT 10 BY name
@@ -662,12 +662,8 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
   private journeyScope(query: StatsQuery & VisitorSegment) {
     if (query.filters?.length) return this.reportScope(query);
 
-    // An event-only funnel can include visits that began before the range.
-    // The ordinary visitor list still selects visits by start time.
-    const visits = query.funnel
-      ? `SELECT * FROM (${sessionQuery({ hitFilter: eventRange })}) WHERE hits > 0`
-      : `SELECT * FROM (${sessionQuery()})
-          WHERE started_ms BETWEEN {fromMillis:Int64} AND {toMillis:Int64}`;
+    // Include a visit that was already active when the report began.
+    const visits = `SELECT * FROM (${sessionQuery({ hitFilter: eventRange })}) WHERE hits > 0`;
     return { visits, params: rangeParams(query.websiteId, query.dateRange) };
   }
 

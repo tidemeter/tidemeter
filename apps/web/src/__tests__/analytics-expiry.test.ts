@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DELETE } from "@/app/api/dashboard/websites/[publicId]/history/route";
 import { startAnalyticsExpiry } from "@/lib/analytics-expiry";
 import { eventBuffer } from "@/lib/ingestion/buffer";
@@ -8,9 +8,15 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
   find: vi.fn(),
   insert: vi.fn(),
+  query: vi.fn(),
 }));
 vi.mock("@payload-config", () => ({ default: {} }));
-vi.mock("payload", () => ({ getPayload: () => ({ find: mocks.find }) }));
+vi.mock("payload", () => ({
+  getPayload: () => ({
+    find: mocks.find,
+    db: { pool: { query: mocks.query } },
+  }),
+}));
 vi.mock("@/lib/dashboard", () => ({
   getDashboardUser: () => ({ id: 8, roles: ["user"] }),
 }));
@@ -24,6 +30,7 @@ vi.mock("@/lib/analytics", () => ({
 function visit(websiteId: string, url: string) {
   return processEvent({
     websiteId,
+    originHost: "example.com",
     url,
     ip: "192.0.2.1",
     userAgent: "Mozilla/5.0",
@@ -46,6 +53,19 @@ function remove(before: string, confirm = true) {
   );
 }
 
+beforeEach(() => {
+  mocks.query.mockImplementation((sql: string, [data]: [string]) => {
+    if (sql.startsWith("DELETE")) return;
+    const records: { event_index: number; candidate: string }[] =
+      JSON.parse(data);
+    const rows = records.map(({ event_index, candidate }) => ({
+      event_index,
+      session_id: candidate,
+    }));
+    return { rows };
+  });
+});
+
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
@@ -63,6 +83,10 @@ it("requires explicit confirmation and a real UTC date, and scopes deletion to t
   expect(mocks.remove).toHaveBeenCalledWith(
     "99",
     new Date("2025-01-02T00:00:00Z"),
+  );
+  expect(mocks.query).toHaveBeenCalledWith(
+    expect.stringContaining("DELETE FROM analytics.active_sessions"),
+    [new Date("2025-01-02T00:00:00Z"), "99"],
   );
 });
 
@@ -120,6 +144,29 @@ it("waits for a running flush and removes failed rows before retrying", async ()
   expect((await deleting).status).toBe(204);
   await eventBuffer.flush();
   expect(mocks.insert).toHaveBeenCalledOnce();
+});
+
+it("reuses assigned sessions on retries and rotates the visitor at UTC midnight", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-03-02T23:59:58Z"));
+  await visit("99", "/private-path");
+  mocks.insert.mockRejectedValueOnce(new Error("write failed"));
+  await eventBuffer.flush();
+  const [original] = mocks.insert.mock.calls[0][0];
+  expect(original.sessionId).toMatch(/^[a-f0-9]{16}$/);
+  expect(mocks.query.mock.calls[0][1][0]).not.toMatch(/private-path|192\.0\.2/);
+
+  vi.setSystemTime(new Date("2026-03-02T23:59:59Z"));
+  await visit("99", "/next");
+  vi.setSystemTime(new Date("2026-03-03T00:00:00Z"));
+  await visit("99", "/today");
+  await eventBuffer.flush();
+  const [retried, next, today] = mocks.insert.mock.calls[1][0];
+  expect(retried.sessionId).toBe(original.sessionId);
+  expect(next.visitorId).toBe(original.visitorId);
+  expect(today.visitorId).not.toBe(original.visitorId);
+  expect(mocks.query).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(mocks.query.mock.calls[1][1][0])).toHaveLength(2);
 });
 
 it("expires completed UTC days only when explicitly configured", async () => {

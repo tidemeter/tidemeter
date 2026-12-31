@@ -52,7 +52,7 @@ export function matchesStep(
   }
 }
 
-// A daily visitor has at most 48 half-hour visits. Walk them oldest first
+// Walk the daily visitor's sessions oldest first
 // so later visits cannot obscure where the selected step was first reached.
 export function selectFunnelVisit(
   visits: VisitorSession[],

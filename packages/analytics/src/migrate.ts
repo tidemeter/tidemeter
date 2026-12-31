@@ -23,6 +23,7 @@ function findMigrationsDir(): string {
     process.env.ANALYTICS_MIGRATIONS_DIR,
     path.resolve(__dirname, "../drizzle"),
     path.resolve(process.cwd(), "packages/analytics/drizzle"),
+    path.resolve(process.cwd(), "../../packages/analytics/drizzle"),
   ].filter(Boolean) as string[];
 
   for (const dir of candidates) {
@@ -49,16 +50,30 @@ async function getAppliedMigrations(sql: postgres.Sql): Promise<Set<string>> {
   return new Set(rows.map((r) => r.name));
 }
 
-function getMigrationFiles(dir: string): string[] {
-  if (!fs.existsSync(dir)) return [];
-  return fs
-    .readdirSync(dir)
-    .filter((f) => f.endsWith(".sql"))
-    .sort();
+type MigrationRole = "all" | "coordinator" | "events";
+
+function getMigrationFiles(dir: string, role: MigrationRole): string[] {
+  const files = fs.readdirSync(dir).filter((file) => file.endsWith(".sql"));
+  const fileRole = (file: string) =>
+    file.endsWith(".coordinator.sql") ? "coordinator" : "events";
+  const required = role === "all" ? ["coordinator", "events"] : [role];
+
+  for (const target of required) {
+    if (!files.some((file) => fileRole(file) === target)) {
+      throw new Error(`[migrate] Missing ${target} migrations in ${dir}`);
+    }
+  }
+  return files.filter((file) => required.includes(fileRole(file))).sort();
 }
 
-export async function runMigrations(databaseUrl: string): Promise<void> {
+// A single Postgres database can serve both roles. ClickHouse and separate
+// analytics deployments keep only the coordinator state on the app database.
+export async function runMigrations(
+  databaseUrl: string,
+  role: MigrationRole = "all",
+): Promise<void> {
   const migrationsDir = findMigrationsDir();
+  const files = getMigrationFiles(migrationsDir, role);
 
   await withAdvisoryLock(
     databaseUrl,
@@ -69,13 +84,6 @@ export async function runMigrations(databaseUrl: string): Promise<void> {
         await ensureMigrationsTable(sql);
 
         const applied = await getAppliedMigrations(sql);
-        const files = getMigrationFiles(migrationsDir);
-
-        if (files.length === 0) {
-          console.warn(
-            `[migrate] No .sql files found (searched: ${migrationsDir})`,
-          );
-        }
 
         for (const file of files) {
           if (applied.has(file)) continue;

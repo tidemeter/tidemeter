@@ -233,6 +233,7 @@ export async function POST(request: NextRequest) {
         ...payload,
         // Always key analytics by the canonical numeric id, never the public id.
         websiteId: website.id,
+        originHost,
         excludedIps: website.excludedIps,
         rules: website.rules,
         ip,

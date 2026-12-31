@@ -1,1 +1,6 @@
-export { pageEvents, sessions, visitorIdentities } from "./tables.js";
+export {
+  activeSessions,
+  pageEvents,
+  sessions,
+  visitorIdentities,
+} from "./tables.ts";

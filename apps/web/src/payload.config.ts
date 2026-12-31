@@ -7,6 +7,7 @@ import { runMigrations, runClickHouseMigrations } from "@tidemeter/analytics";
 import { buildEmailAdapter } from "./lib/email";
 import { isDemoMode } from "./lib/demo";
 import { startAnalyticsExpiry } from "./lib/analytics-expiry";
+import { startSessionCleanup } from "./lib/ingestion/sessions";
 import { startReports } from "./lib/reports/worker";
 import { trafficExclusions } from "./lib/ingestion/ip";
 import { getSessionSaltSecret, privacyRules } from "./lib/ingestion/privacy";
@@ -115,34 +116,28 @@ export default buildConfig({
       }
     }
 
-    const analyticsDbType = process.env.ANALYTICS_DB_TYPE || "postgresql";
+    const appDbUrl = process.env.DATABASE_URL;
+    if (!appDbUrl) throw new Error("DATABASE_URL is required");
+    const analyticsDbUrl = process.env.ANALYTICS_DATABASE_URL || appDbUrl;
+    const useClickHouse = process.env.ANALYTICS_DB_TYPE === "clickhouse";
+    const sharedPostgres = !useClickHouse && analyticsDbUrl === appDbUrl;
 
-    if (analyticsDbType === "clickhouse") {
-      try {
+    try {
+      await runMigrations(appDbUrl, sharedPostgres ? "all" : "coordinator");
+      if (useClickHouse) {
         await runClickHouseMigrations({
           url: process.env.CLICKHOUSE_URL || "http://localhost:8123",
           database: process.env.CLICKHOUSE_DATABASE || "tidemeter_analytics",
           username: process.env.CLICKHOUSE_USER || "default",
           password: process.env.CLICKHOUSE_PASSWORD || "",
-          // Use the Payload Postgres DB to coordinate concurrent runners
-          // across replicas via a session-scoped advisory lock.
-          coordinatorDatabaseUrl: process.env.DATABASE_URL || undefined,
+          coordinatorDatabaseUrl: appDbUrl,
         });
-      } catch (err) {
-        console.error("[payload:onInit] ClickHouse migration failed:", err);
-        throw err;
+      } else if (!sharedPostgres) {
+        await runMigrations(analyticsDbUrl, "events");
       }
-    } else {
-      const analyticsDbUrl =
-        process.env.ANALYTICS_DATABASE_URL || process.env.DATABASE_URL || "";
-      if (analyticsDbUrl) {
-        try {
-          await runMigrations(analyticsDbUrl);
-        } catch (err) {
-          console.error("[payload:onInit] Analytics migration failed:", err);
-          throw err;
-        }
-      }
+    } catch (err) {
+      console.error("[payload:onInit] Analytics migration failed:", err);
+      throw err;
     }
 
     if (isDemoMode()) {
@@ -154,6 +149,7 @@ export default buildConfig({
         throw err;
       }
     } else {
+      startSessionCleanup();
       startAnalyticsExpiry();
       startReports(payload);
     }

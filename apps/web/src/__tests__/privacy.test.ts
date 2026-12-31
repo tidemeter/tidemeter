@@ -16,6 +16,7 @@ vi.mock("@/lib/ingestion/geoip", () => ({ lookupGeo: mocks.geo }));
 
 const event = {
   websiteId: "1",
+  originHost: "example.com",
   ip: "192.0.2.1",
   userAgent: "Mozilla/5.0",
   url: "/users/123?ToKeN=fake&token=other&%61ccess-token=secret&utm_source=docs#fragment",
@@ -51,7 +52,7 @@ it("sanitizes direct requests before buffering or extracting campaign fields", a
   await processEvent(event);
   await processEvent({
     ...event,
-    url: "https://example.com/teams/private/settings?utm_campaign=secret&sort=asc",
+    url: "https://other.example.com/teams/private/settings?utm_campaign=secret&sort=asc",
   });
   expect(mocks.add.mock.calls[0][0]).toMatchObject({
     urlPath: "/users/:id",

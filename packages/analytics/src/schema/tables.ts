@@ -9,10 +9,27 @@ import {
   boolean,
   jsonb,
   index,
+  primaryKey,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 export const analyticsSchema = pgSchema("analytics");
+
+// Shared by collectors using either analytics adapter. Lives on the app DB.
+export const activeSessions = analyticsSchema.table(
+  "active_sessions",
+  {
+    websiteId: varchar("website_id", { length: 64 }).notNull(),
+    visitorId: varchar("visitor_id", { length: 64 }).notNull(),
+    sessionId: varchar("session_id", { length: 64 }).notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.websiteId, table.visitorId, table.sessionId] }),
+    index("idx_active_sessions_last_seen").on(table.lastSeenAt),
+  ],
+);
 
 export const pageEvents = analyticsSchema.table(
   "page_events",

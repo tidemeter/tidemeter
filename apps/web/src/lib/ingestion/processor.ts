@@ -2,7 +2,6 @@ import type { BlockList } from "node:net";
 import { UAParser } from "ua-parser-js";
 import crypto from "crypto";
 import { sanitizeUrl } from "@tidemeter/tracker/privacy";
-import type { PageEvent } from "@tidemeter/analytics";
 import { eventBuffer } from "./buffer";
 import { getAnalyticsRepository } from "@/lib/analytics";
 import { lookupGeo } from "./geoip";
@@ -18,6 +17,7 @@ let isExcluded: ReturnType<typeof trafficExclusions>;
 
 interface CollectPayload {
   websiteId: string;
+  originHost: string;
   url: string;
   referrer: string;
   title: string;
@@ -50,16 +50,6 @@ function hashVisitorId(
   return crypto
     .createHash("sha256")
     .update(`${websiteId}|${ip}|${userAgent}|${salt}`)
-    .digest("hex")
-    .substring(0, 16);
-}
-
-function hashSessionId(visitorId: string, timestamp: Date): string {
-  // Session window: round to 30-minute blocks
-  const block = Math.floor(timestamp.getTime() / (30 * 60 * 1000));
-  return crypto
-    .createHash("sha256")
-    .update(`${visitorId}|${block}`)
     .digest("hex")
     .substring(0, 16);
 }
@@ -105,9 +95,8 @@ export async function processEvent(payload: CollectPayload): Promise<void> {
     const browser = ua.getBrowser();
     const os = ua.getOS();
 
-    const event: PageEvent = {
+    eventBuffer.add({
       websiteId: payload.websiteId,
-      sessionId: hashSessionId(visitorId, now),
       visitorId,
       timestamp: now,
       eventName: payload.name || "pageview",
@@ -132,10 +121,10 @@ export async function processEvent(payload: CollectPayload): Promise<void> {
       deviceType: parseDeviceType(ua.getDevice().type),
       screenSize: optionalField(payload.screen, 16),
       pageTitle: url === payload.url ? optionalField(payload.title, 512) : "",
-      hostname: url.startsWith("/") ? "" : optionalField(page.hostname, 512),
+      // Only the collector's Origin check establishes the page hostname.
+      hostname: optionalField(payload.originHost, 512),
       customData: allowedProperties(payload.data, rules),
-    };
-    eventBuffer.add(event);
+    });
   }
   if (payload.userId) {
     try {

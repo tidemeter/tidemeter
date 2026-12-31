@@ -31,6 +31,7 @@ interface Props {
 
 const BREAKDOWN_PROPERTIES: BreakdownProperty[] = [
   "url_path",
+  "hostname",
   "entry_page",
   "exit_page",
   "channel",

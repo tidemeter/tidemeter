@@ -15,7 +15,7 @@
  *   node scripts/seed-demo.mjs --db-url postgresql://tidemeter:tidemeter@localhost:5480/tidemeter
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 const BASE_URL = getArg("--base-url") || "http://localhost:3700";
 const ADMIN_EMAIL = getArg("--admin-email") || "admin@admin.com";
@@ -618,10 +618,7 @@ async function main() {
           linked_at: sessionStart,
         });
       }
-      const sessionBlock = Math.floor(
-        sessionStart.getTime() / (30 * 60 * 1000),
-      );
-      const sessionId = hashId(visitorId, String(sessionBlock), String(s));
+      const sessionId = randomBytes(8).toString("hex");
       const referrer = pick(REFERRERS);
       const sessionGeo =
         isIdentified && Math.random() < 0.3 ? pick(GEO_LOCATIONS) : geo;

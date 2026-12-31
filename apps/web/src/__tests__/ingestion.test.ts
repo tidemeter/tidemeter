@@ -17,15 +17,6 @@ function hashVisitorId(websiteId: string, ip: string, userAgent: string, salt: s
     .substring(0, 16);
 }
 
-function hashSessionId(visitorId: string, timestamp: Date): string {
-  const block = Math.floor(timestamp.getTime() / (30 * 60 * 1000));
-  return crypto
-    .createHash('sha256')
-    .update(`${visitorId}|${block}`)
-    .digest('hex')
-    .substring(0, 16);
-}
-
 // --- Tests ---
 
 describe('isBot', () => {
@@ -86,40 +77,6 @@ describe('hashVisitorId', () => {
   it('should differ for different salts', () => {
     const id1 = hashVisitorId('site-1', '1.2.3.4', 'Mozilla/5.0', 'salt-day-1');
     const id2 = hashVisitorId('site-1', '1.2.3.4', 'Mozilla/5.0', 'salt-day-2');
-    expect(id1).not.toBe(id2);
-  });
-});
-
-describe('hashSessionId', () => {
-  it('should return consistent hashes within the same 30-min block', () => {
-    const base = new Date('2024-01-15T10:00:00Z');
-    const t1 = new Date(base.getTime() + 5 * 60 * 1000);  // +5 min
-    const t2 = new Date(base.getTime() + 15 * 60 * 1000); // +15 min
-
-    const id1 = hashSessionId('visitor-1', t1);
-    const id2 = hashSessionId('visitor-1', t2);
-    expect(id1).toBe(id2);
-  });
-
-  it('should return different hashes for different 30-min blocks', () => {
-    const t1 = new Date('2024-01-15T10:00:00Z');
-    const t2 = new Date('2024-01-15T10:30:00Z');
-
-    const id1 = hashSessionId('visitor-1', t1);
-    const id2 = hashSessionId('visitor-1', t2);
-    expect(id1).not.toBe(id2);
-  });
-
-  it('should return 16-character hex string', () => {
-    const id = hashSessionId('visitor-1', new Date());
-    expect(id).toHaveLength(16);
-    expect(id).toMatch(/^[0-9a-f]{16}$/);
-  });
-
-  it('should differ for different visitors', () => {
-    const now = new Date();
-    const id1 = hashSessionId('visitor-1', now);
-    const id2 = hashSessionId('visitor-2', now);
     expect(id1).not.toBe(id2);
   });
 });

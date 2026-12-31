@@ -37,6 +37,7 @@ function findClickHouseMigrationsDir(): string {
     process.env.CH_ANALYTICS_MIGRATIONS_DIR,
     path.resolve(__dirname, "../clickhouse"),
     path.resolve(process.cwd(), "packages/analytics/clickhouse"),
+    path.resolve(process.cwd(), "../../packages/analytics/clickhouse"),
   ].filter(Boolean) as string[];
 
   for (const dir of candidates) {

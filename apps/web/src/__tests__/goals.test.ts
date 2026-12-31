@@ -174,32 +174,41 @@ it("inherits server keys only for an unset site list and skips page goals", asyn
   ]);
 });
 
-it("scopes channel breakdowns to the authorized domain and keeps them off public links", async () => {
-  const filters = [{ property: "utm_content", operator: "eq", value: "video" }];
-  const search = new URLSearchParams({
-    property: "channel",
-    filters: JSON.stringify(filters),
-  });
-  repo.getBreakdown.mockResolvedValue({ data: [] });
-  const response = await getBreakdown(
-    new NextRequest(`https://test/api/stats/public-id/breakdown?${search}`),
-    { params: Promise.resolve({ websiteId: "public-id" }) },
-  );
-  expect(response.status).toBe(200);
-  expect(repo.getBreakdown).toHaveBeenCalledWith(
-    expect.objectContaining({ websiteId: "21", domain: site.domain, filters }),
-    "channel",
-    10,
-  );
-  const shared = await getShared(
-    new NextRequest(
-      "https://test/api/share/link?type=breakdown&property=channel",
-    ),
-    { params: Promise.resolve({ shareId: "link" }) },
-  );
-  expect(shared.status).toBe(400);
-  expect(repo.getBreakdown).toHaveBeenCalledOnce();
-});
+it.each(["channel", "hostname"])(
+  "keeps the %s breakdown on the authorized dashboard",
+  async (property) => {
+    const filters = [
+      { property: "utm_content", operator: "eq", value: "video" },
+    ];
+    const search = new URLSearchParams({
+      property,
+      filters: JSON.stringify(filters),
+    });
+    repo.getBreakdown.mockResolvedValue({ data: [] });
+    const response = await getBreakdown(
+      new NextRequest(`https://test/api/stats/public-id/breakdown?${search}`),
+      { params: Promise.resolve({ websiteId: "public-id" }) },
+    );
+    expect(response.status).toBe(200);
+    expect(repo.getBreakdown).toHaveBeenCalledWith(
+      expect.objectContaining({
+        websiteId: "21",
+        domain: site.domain,
+        filters,
+      }),
+      property,
+      10,
+    );
+    const shared = await getShared(
+      new NextRequest(
+        `https://test/api/share/link?type=breakdown&property=${property}`,
+      ),
+      { params: Promise.resolve({ shareId: "link" }) },
+    );
+    expect(shared.status).toBe(400);
+    expect(repo.getBreakdown).toHaveBeenCalledOnce();
+  },
+);
 
 it("rejects incomplete or invalid goal and date parameters", async () => {
   for (const query of [

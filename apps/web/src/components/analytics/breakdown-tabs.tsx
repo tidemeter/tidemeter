@@ -33,6 +33,7 @@ const TABS: BreakdownTab[] = [
     ),
     panels: [
       { property: "url_path", title: "Top Pages" },
+      { property: "hostname", title: "Hostnames" },
       { property: "entry_page", title: "Entry Pages" },
       { property: "exit_page", title: "Exit Pages" },
     ],

@@ -24,7 +24,6 @@ const VALID_BREAKDOWN_PROPERTIES = new Set<BreakdownProperty>([
   "utm_term",
   "entry_page",
   "exit_page",
-  "hostname",
   "page_title",
 ]);
 

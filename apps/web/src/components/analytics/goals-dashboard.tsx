@@ -97,7 +97,8 @@ function GoalSummary({ current, previous }: Comparison) {
       </div>
       <p className="text-sm text-gray-500 dark:text-gray-400">
         A session qualifies with one matching pageview. Repeat completions count
-        once toward the rate. Sessions use fixed 30-minute blocks.
+        once toward the rate. Sessions end after 30 minutes of inactivity or at
+        midnight UTC.
       </p>
       {current.summary.sessions > 0 && current.summary.completions === 0 && (
         <p role="status" className="text-sm font-medium">

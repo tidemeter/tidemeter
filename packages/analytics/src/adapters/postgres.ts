@@ -270,7 +270,10 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
   private pageviewWhere(query: StatsQuery) {
     const { websiteId, dateRange, filters } = query;
     const sessionFilters = filtersFor(sessionColumns(query.domain), filters);
-    // Include visits that began just before the range, up to one session block.
+    // A matching visit can start hours before the range, but no earlier
+    // than the last UTC midnight, when anonymous IDs rotate.
+    const firstDay = new Date(dateRange.from);
+    firstDay.setUTCHours(0, 0, 0, 0);
     // DISTINCT keeps Postgres from reclassifying the full set for each pageview
     // when table statistics are stale (e.g. just after a bulk import).
     const sessionIds = sessionFilters.length
@@ -280,11 +283,9 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
           .where(
             and(
               eq(sessions.websiteId, websiteId),
-              gte(
-                sessions.startedAt,
-                new Date(dateRange.from.getTime() - 30 * 60_000),
-              ),
+              gte(sessions.startedAt, firstDay),
               lte(sessions.startedAt, dateRange.to),
+              gte(sessions.endedAt, dateRange.from),
               ...sessionFilters,
             ),
           )
@@ -665,19 +666,11 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     dateRange: DateRange,
     segment?: VisitorSegment,
   ) {
-    // A matching event can belong to a visit that began before the range.
-    const visits =
-      segment?.filters?.length || segment?.funnel
-        ? this.eligibleVisits({ ...segment, websiteId, dateRange })
-        : null;
+    // Include a visit that was already active when the report began.
+    const visits = this.eligibleVisits({ ...segment, websiteId, dateRange });
     return and(
       eq(sessions.websiteId, websiteId),
-      visits
-        ? sql`(${sessions.id}, ${sessions.visitorId}) IN (${visits})`
-        : and(
-            gte(sessions.startedAt, dateRange.from),
-            lte(sessions.startedAt, dateRange.to),
-          ),
+      sql`(${sessions.id}, ${sessions.visitorId}) IN (${visits})`,
     );
   }
 

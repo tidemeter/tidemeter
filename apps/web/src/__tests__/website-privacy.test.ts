@@ -353,17 +353,24 @@ function collect(
   );
 }
 
-it("matches existing mixed-case domains and their subdomains only", async () => {
+it("stores the validated hostname for relative URLs on the site and its subdomains", async () => {
   mocks.find.mockResolvedValue({ docs: [{ ...site, domain: "Example.COM" }] });
   const ip = "192.0.2.1";
   expect((await collect("first", ip)).status).toBe(202);
-  expect((await collect("first", ip, "https://shop.example.com")).status).toBe(
+  expect(
+    (await collect("first", ip, "https://APP.example.com:8443")).status,
+  ).toBe(202);
+  expect((await collect("first", ip, "https://docs.example.com")).status).toBe(
     202,
   );
   expect((await collect("first", ip, "https://notexample.com")).status).toBe(
     403,
   );
-  expect(mocks.add).toHaveBeenCalledTimes(2);
+  expect(mocks.add.mock.calls.map(([event]) => event)).toMatchObject([
+    { hostname: "example.com", urlPath: "/" },
+    { hostname: "app.example.com", urlPath: "/" },
+    { hostname: "docs.example.com", urlPath: "/" },
+  ]);
 });
 
 it("distinguishes invalid privacy configuration from an unknown website", async () => {

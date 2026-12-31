@@ -1,16 +1,17 @@
 import type { PageEvent } from "@tidemeter/analytics";
 import { getAnalyticsRepository } from "@/lib/analytics";
+import { assignSessions, type BufferedEvent } from "./sessions";
 
 const FLUSH_SIZE = 100;
 const FLUSH_INTERVAL_MS = 5000;
 const MAX_BUFFER_SIZE = 10_000;
 
 class EventBuffer {
-  private buffer: PageEvent[] = [];
+  private buffer: BufferedEvent[] = [];
   private timer: ReturnType<typeof setInterval> | null = null;
   private flushing: Promise<void> | null = null;
 
-  add(event: PageEvent): void {
+  add(event: Omit<PageEvent, "sessionId">): void {
     if (!this.timer) this.startTimer();
     this.buffer.push(event);
     if (this.buffer.length >= FLUSH_SIZE) {
@@ -53,10 +54,11 @@ class EventBuffer {
     }
   }
 
-  private async write(events: PageEvent[]) {
+  private async write(events: BufferedEvent[]) {
     try {
       const repo = await getAnalyticsRepository();
-      await repo.insertEvents(events);
+      const assigned = await assignSessions(events);
+      await repo.insertEvents(assigned);
     } catch {
       // Database errors can include the entire failed row.
       console.error(`[EventBuffer] Failed to flush ${events.length} events`);

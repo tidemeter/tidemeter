@@ -34,9 +34,13 @@ The [demo](https://demo.tidemeter.com) opens **Demo Website** without signing in
 
 Filter the dashboard by a page to see its pageviews. Bounce rate, average duration and views per visit use the complete sessions that included a matching pageview.
 
+Use **Traffic → Pages → Hostnames** to compare `example.com`, `app.example.com` and `docs.example.com` under one website ID. Select a hostname to filter the dashboard. TideMeter records the hostname from the validated browser origin. Public share links cannot request this breakdown.
+
 ### Privacy and cookieless tracking
 
 The tracker sets no cookies and respects Do Not Track by default. Your server hashes the site ID, IP address, and browser user agent with a daily salt. Because the visitor ID changes each day, anonymous visits on different days count separately.
+
+A session ends after **30 minutes of inactivity** or at midnight UTC. Each pageview or custom event restarts the timer. A campaign landing at 10:29 and a signup at 10:31 on another subdomain keep the same attribution when the website and visitor IDs match. Calling `identify()` alone does not extend a visit.
 
 The static tracker and the collector strip common sensitive query parameters, including nested names like `contact[email]` and `contact.email`. They remove referrer queries and mask paths such as `/users/123` to `/users/:id`. Other query parameters stay visible unless you exclude them. Custom event properties require an explicit allowlist. Keep personal information out of titles, event names, allowed values and account IDs.
 
@@ -213,7 +217,7 @@ See [`apps/web/.env.example`](apps/web/.env.example) for examples. Local develop
 
 | Variable | What it controls | Default |
 | --- | --- | --- |
-| `DATABASE_URL` | PostgreSQL connection for users, teams, and websites | Required |
+| `DATABASE_URL` | PostgreSQL connection for users, teams, websites and temporary session state | Required |
 | `PAYLOAD_SECRET` | Authentication secret, at least 32 random characters | Required in production |
 | `SESSION_SALT_SECRET` | Independent secret used to derive the daily visitor salt. In production, `/api/health` returns `503` if this is missing or blank. | Required in production |
 | `NEXT_PUBLIC_APP_URL` | Public address of your TideMeter instance | `http://localhost:3700` in Compose |
@@ -296,10 +300,12 @@ Open **Website Settings → Reports** to subscribe your account email. Both opti
 TideMeter runs migrations at runtime, on the first request that initializes Payload CMS. The Docker health check calls `/api/health` to trigger this step. You can use the same endpoint for Kubernetes startup and readiness probes.
 
 1. In production, Payload applies pending [versioned migrations](apps/web/src/migrations/) and records them in `payload_migrations`. Development uses schema push by default. Set `PAYLOAD_DB_PUSH=false` to test migrations in development.
-2. TideMeter applies [PostgreSQL](packages/analytics/drizzle/) or [ClickHouse](packages/analytics/clickhouse/) analytics migrations. A PostgreSQL advisory lock coordinates replicas.
+2. TideMeter applies the [session migration](packages/analytics/drizzle/0002_active_sessions.coordinator.sql) to the application database and the [PostgreSQL](packages/analytics/drizzle/) or [ClickHouse](packages/analytics/clickhouse/) event migrations to the analytics database. A PostgreSQL advisory lock coordinates replicas.
 3. If you enabled [demo mode](#demo-mode), TideMeter seeds the sample data.
 
 The first check can take longer while the database initializes. If initialization fails, `/api/health` returns `503`. Check the logs for `[payload:onInit]` errors and verify that the database role can create schema objects and owns the tables it needs to alter.
+
+When upgrading from fixed half-hour sessions, update all collectors. Visits spanning the rollout can split. All replicas need the same application database and `SESSION_SALT_SECRET`. Existing session IDs and blank hostnames are left unchanged. No tracker update is required.
 
 ### Recover missing historical sessions (PostgreSQL)
 
@@ -307,7 +313,7 @@ Use this one-time recovery only if you're missing PostgreSQL session history fro
 
 ClickHouse calculates sessions from stored events and needs no backfill. Events that v0.1.22 never stored in ClickHouse cannot be recovered.
 
-Upgrade all app instances first. Wait 30 minutes for the last affected session block to close. Choose a quiet period on large installations because recovery scans historical events.
+Upgrade all app instances first. If today’s visits need recovery, wait until after midnight UTC. Choose a quiet period on large installations because recovery scans historical events.
 
 Choose one recovery method. From the Docker host, replace `tidemeter` with your app container name or ID.
 
@@ -323,7 +329,7 @@ node packages/analytics/scripts/backfill-sessions.mjs
 
 The commands use `ANALYTICS_DATABASE_URL` or fall back to `DATABASE_URL`. They take no credentials on the command line and report the number of sessions restored. No repository checkout is required.
 
-With direct PostgreSQL access, you can also run [backfill-sessions.sql](packages/analytics/scripts/backfill-sessions.sql) in a SQL editor connected to the analytics database. Recovery skips complete sessions and the current 30-minute block. No recurring job is needed.
+With direct PostgreSQL access, you can also run [backfill-sessions.sql](packages/analytics/scripts/backfill-sessions.sql) in a SQL editor connected to the analytics database. Recovery skips complete sessions and the current UTC day. No recurring job is needed.
 
 ### Upgrading an old deployment created in push mode
 
@@ -400,10 +406,13 @@ Next.js app (dashboard, admin, REST API)
        +-- /api/collect --------> Event buffer
                                        |
                                        v
+                               Assign session IDs <--> Application PostgreSQL
+                                       |
+                                       v
                                PostgreSQL or ClickHouse
 ```
 
-The app writes events in batches of 100 or every five seconds. PostgreSQL can store both application and analytics data in one database. It writes events and updates session totals in one transaction. ClickHouse calculates sessions from stored events when you open a report.
+The app writes events in batches of 100 or every five seconds. Replicas share temporary session state in the application database, even with ClickHouse. At startup and every 30 minutes, TideMeter removes state with no activity for over an hour. This leaves time for delayed batches. PostgreSQL writes events and updates session totals in one transaction. ClickHouse calculates sessions from stored events when you open a report.
 
 ### Project structure
 

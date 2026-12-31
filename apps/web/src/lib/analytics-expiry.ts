@@ -1,5 +1,6 @@
 import { getAnalyticsRepository } from "./analytics";
 import { eventBuffer } from "./ingestion/buffer";
+import { deleteSessionStateBefore } from "./ingestion/sessions";
 
 const day = 86_400_000;
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -10,10 +11,11 @@ export async function deleteAnalyticsBefore(
 ) {
   const repo = await getAnalyticsRepository();
   await eventBuffer.discardBefore(websiteId, cutoff);
+  await deleteSessionStateBefore(websiteId, cutoff);
   await repo.deleteAnalyticsBefore(websiteId, cutoff);
 }
 
-// Use UTC days so a purge cannot split a production 30-minute session.
+// Sessions end at UTC midnight even when a visitor remains active.
 export function startAnalyticsExpiry() {
   const setting = process.env.ANALYTICS_RETENTION_DAYS;
   if (!setting || timer) return;

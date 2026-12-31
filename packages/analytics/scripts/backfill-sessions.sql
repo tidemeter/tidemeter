@@ -1,5 +1,5 @@
 -- Run against the analytics database after upgrading all writers.
--- Leave the current 30-minute block to live ingestion.
+-- Leave the current UTC day to live ingestion. A busy session can span hours.
 WITH first_events AS (
   SELECT DISTINCT ON (website_id, session_id, visitor_id)
     website_id, session_id, visitor_id, "timestamp" AS started_at,
@@ -10,7 +10,7 @@ WITH first_events AS (
     referrer_domain, referrer_path, utm_source, utm_medium, utm_campaign,
     country, region, city, browser, os, device_type, screen_size
   FROM analytics.page_events
-  WHERE "timestamp" < date_bin('30 minutes', now(), TIMESTAMPTZ '2000-01-01 00:00:00+00')
+  WHERE "timestamp" < date_trunc('day', now(), 'UTC')
   WINDOW visit AS (
     PARTITION BY website_id, session_id, visitor_id
     ORDER BY "timestamp", id

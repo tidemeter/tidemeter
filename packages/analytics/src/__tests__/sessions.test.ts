@@ -298,6 +298,103 @@ for (const { type, url } of databases) {
   );
 
   it.skipIf(!url)(
+    `${type} retains entry attribution and full duration across half-hour boundaries`,
+    async () => {
+      const repo = await createAnalyticsRepository(
+        type === "postgresql" ? { type, url } : { type, clickhouseUrl: url },
+      );
+      const websiteId = randomUUID();
+      const visit = { websiteId, sessionId: randomUUID() };
+      const app = { ...visit, hostname: "app.example.com" };
+      const signup = { ...app, eventName: "signup" };
+      const query = {
+        websiteId,
+        domain: "example.com",
+        goal: { type: "event" as const, value: "signup" },
+        dateRange: {
+          from: new Date("2026-01-01T10:29:00Z"),
+          to: new Date("2026-01-01T10:31:00Z"),
+        },
+      };
+      try {
+        // A second collector can flush the signup before the landing page.
+        await repo.insertEvents([
+          event(31 * 60, "/register", signup),
+          event(52 * 60, "/pricing", visit),
+          event(65 * 60, "/", { ...visit, hostname: "docs.example.com" }),
+          event(70 * 60, "/", app),
+          event(71 * 60, "/upgrade", signup),
+          event(95 * 60, "/done", app),
+        ]);
+        await repo.insertEvent(
+          event(29 * 60, "/landing", { ...visit, utmCampaign: "launch" }),
+        );
+        expect((await repo.getGoalReport(query)).campaigns).toMatchObject([
+          { value: "launch", sessions: 1, completions: 1 },
+        ]);
+
+        const hosts = await repo.getBreakdown(
+          {
+            websiteId,
+            dateRange: {
+              from: query.dateRange.from,
+              to: new Date("2026-01-01T11:35:00Z"),
+            },
+          },
+          "hostname",
+        );
+        const views = hosts.data.map((row) => [row.value, row.pageviews]);
+        expect(Object.fromEntries(views)).toEqual({
+          "example.com": 2,
+          "app.example.com": 2,
+          "docs.example.com": 1,
+        });
+
+        // The entry is over 30 minutes before this range and the exit is
+        // after it. Only the matching app pageview and signup count here.
+        const partial = {
+          ...query,
+          dateRange: {
+            from: new Date("2026-01-01T11:05:00Z"),
+            to: new Date("2026-01-01T11:11:00Z"),
+          },
+          filters: [
+            { property: "entry_page", operator: "eq", value: "/landing" },
+            { property: "exit_page", operator: "eq", value: "/done" },
+            { property: "hostname", operator: "eq", value: app.hostname },
+          ] satisfies StatsFilter[],
+        };
+        expect(await repo.getStats(partial)).toMatchObject({
+          sessions: 1,
+          pageviews: 1,
+          viewsPerVisit: 5,
+          avgDuration: 66 * 60,
+        });
+        expect((await repo.getGoalReport(partial)).campaigns).toMatchObject([
+          { value: "launch", sessions: 1, completions: 1 },
+        ]);
+        const visitors = await repo.getVisitors(
+          websiteId,
+          partial.dateRange,
+          1,
+          10,
+        );
+        expect(visitors.total).toBe(1);
+        const journeys = await repo.getVisitorSessions(
+          websiteId,
+          "visitor",
+          partial.dateRange,
+        );
+        expect(journeys).toMatchObject([
+          { entryPage: "/landing", exitPage: "/done", duration: 66 * 60 },
+        ]);
+      } finally {
+        await repo.close();
+      }
+    },
+  );
+
+  it.skipIf(!url)(
     `${type} attributes goals to entry sessions and filters qualifying pageviews only`,
     async () => {
       const repo = await createAnalyticsRepository(
@@ -469,6 +566,7 @@ for (const { type, url } of databases) {
             ...signup,
             customData: {
               plan: "pro",
+              price: 12.5,
               trial: false,
               seats: 0,
               private: "hidden",
@@ -492,9 +590,8 @@ for (const { type, url } of databases) {
             event(10 + i, "/done", { ...signup, customData: { code } }),
           ),
         ]);
-        expect(
-          await repo.getGoalProperties(query, ["plan", "trial", "seats"]),
-        ).toEqual([
+        const allowed = ["plan", "price", "trial", "seats"];
+        expect(await repo.getGoalProperties(query, allowed)).toEqual([
           {
             name: "plan",
             total: 3,
@@ -502,6 +599,11 @@ for (const { type, url } of databases) {
               { value: "pro", completions: 2 },
               { value: "free", completions: 1 },
             ],
+          },
+          {
+            name: "price",
+            total: 1,
+            values: [{ value: "12.5", completions: 1 }],
           },
           { name: "seats", total: 1, values: [{ value: "0", completions: 1 }] },
           {
@@ -1033,7 +1135,7 @@ for (const { type, url } of databases) {
           utmSource: "email",
         });
 
-        // The report selects visits by start time, including their later events.
+        // A visit with activity in the report includes its later events.
         await repo.insertEvent(event(90.9, "/done", visit));
         const sessions = await repo.getVisitorSessions(
           websiteId,
