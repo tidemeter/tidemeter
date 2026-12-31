@@ -157,6 +157,10 @@ export interface GoalDefinition {
 export interface GoalQuery extends StatsQuery {
   goal: GoalDefinition;
   domain: string;
+  /** Group visits by elapsed time. The last interval includes the report end. */
+  trend?: { intervalMs: number; count: number };
+  /** Restrict visits by first matching view without cutting off later goals. */
+  firstViewRange?: DateRange;
 }
 
 export interface GoalOptions {
@@ -183,6 +187,18 @@ export interface GoalResult {
   channels: GoalBreakdownRow[];
   campaigns: GoalBreakdownRow[];
   entryPages: GoalBreakdownRow[];
+  /** Sparse buckets and uncapped source totals used only to compare periods. */
+  trend?: (GoalMetrics & { index: number })[];
+  contributions?: { source: string; completions: number }[];
+}
+
+export interface GoalSession {
+  visitorId: string;
+  sessionId: string;
+  firstView: string;
+  source: string;
+  entryPage: string;
+  completions: number;
 }
 
 export interface GoalProperty {
@@ -259,6 +275,8 @@ export interface RetentionResult {
 export interface VisitorSegment {
   domain?: string;
   filters?: StatsFilter[];
+  /** Show a specific visit in the journey timeline, leaving profile totals intact. */
+  sessionId?: string;
   funnel?: {
     steps: FunnelStepDefinition[];
     /** One-based. Dropped visitors reached this step but not the next one. */
@@ -379,6 +397,7 @@ export interface AnalyticsRepository {
     goals: GoalDefinition[],
   ): Promise<number[]>;
   getGoalReport(query: GoalQuery): Promise<GoalResult>;
+  getGoalSessions(query: GoalQuery, source?: string): Promise<GoalSession[]>;
   getGoalProperties(query: GoalQuery, allowed: string[]): Promise<GoalProperty[]>;
 
   // User journey operations

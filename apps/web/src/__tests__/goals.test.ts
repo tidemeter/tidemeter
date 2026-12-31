@@ -6,6 +6,7 @@ import { GET as getShared } from "@/app/api/share/[shareId]/route";
 
 const repo = vi.hoisted(() => ({
   getGoalReport: vi.fn(),
+  getGoalSessions: vi.fn(),
   getGoalProperties: vi.fn(),
   getBreakdown: vi.fn(),
   getGoalOptions: vi.fn(),
@@ -93,9 +94,16 @@ it("compares adjacent inclusive ranges with the same goal, site and filters", as
     .mockResolvedValueOnce(current)
     .mockResolvedValueOnce(previous);
   const response = await request(query.toString());
-  expect(await response.json()).toEqual({
+  const result = await response.json();
+  expect(result).toMatchObject({
     current: { ...current, properties: [] },
     previous: { ...previous, properties: [] },
+  });
+  expect(result.points).toHaveLength(24);
+  expect(result.points[0]).toMatchObject({
+    from: "2026-03-02T00:00:00.000Z",
+    previousFrom: "2026-03-01T00:00:00.000Z",
+    current: { sessions: 0, conversionRate: null },
   });
   expect(response.headers.get("cache-control")).toContain("private");
   const common = {
@@ -103,6 +111,7 @@ it("compares adjacent inclusive ranges with the same goal, site and filters", as
     domain: site.domain,
     goal: site.primaryGoal,
     filters,
+    trend: { intervalMs: 3_600_000, count: 24 },
   };
   expect(repo.getGoalReport).toHaveBeenNthCalledWith(1, {
     ...common,
@@ -137,7 +146,7 @@ it("applies the site's current property allowlist to both periods and ignores cl
     filters: JSON.stringify(filters),
   });
   const response = await request(query.toString());
-  expect(await response.json()).toEqual({
+  expect(await response.json()).toMatchObject({
     current: { channels: [], properties },
     previous: { channels: [], properties: [] },
   });
@@ -149,7 +158,9 @@ it("applies the site's current property allowlist to both periods and ignores cl
     }),
   );
   expect(repo.getGoalProperties).toHaveBeenCalledTimes(2);
-  for (const [index, [period]] of repo.getGoalReport.mock.calls.entries()) {
+  for (const [index, [query]] of repo.getGoalReport.mock.calls.entries()) {
+    const { trend, ...period } = query;
+    expect(trend.intervalMs).toBeGreaterThan(0);
     expect(period.filters).toEqual(filters);
     expect(repo.getGoalProperties).toHaveBeenNthCalledWith(index + 1, period, [
       "plan",
@@ -238,5 +249,126 @@ it("keeps the primary goal and reports off public share links", async () => {
   });
   const goals = await getShared(new NextRequest(url + "?type=goals"), ctx);
   expect(goals.status).toBe(400);
+  expect(repo.getGoalReport).not.toHaveBeenCalled();
+});
+
+const investigation = new URLSearchParams({
+  ...site.primaryGoal,
+  from: "2026-03-02T00:00:00Z",
+  to: "2026-03-02T23:59:59.999Z",
+  filters: JSON.stringify([
+    { property: "country", operator: "eq", value: "US" },
+  ]),
+});
+
+it("ranks sources from the full comparison and keeps internal aggregates private", async () => {
+  const sources = Array.from({ length: 12 }, (_, index) => ({
+    source: "stable-" + index,
+    completions: 100,
+  }));
+  repo.getGoalReport
+    .mockResolvedValueOnce({ contributions: sources, trend: [] })
+    .mockResolvedValueOnce({
+      contributions: [...sources, { source: "newsletter", completions: 32 }],
+      trend: [],
+    });
+  const result = await (await request(investigation.toString())).json();
+  expect(result.changes).toMatchObject({
+    previous: 1232,
+    current: 1200,
+    remaining: 3,
+  });
+  expect(result.changes.rows).toHaveLength(10);
+  expect(result.changes.rows[0]).toEqual({
+    source: "newsletter",
+    current: 0,
+    previous: 32,
+    delta: -32,
+  });
+  expect(result.current).not.toHaveProperty("contributions");
+  expect(result.previous).not.toHaveProperty("trend");
+  expect(repo.getGoalSessions).not.toHaveBeenCalled();
+});
+
+it("explains a selected interval by comparing the same hours in each period", async () => {
+  const report = (completions: number) => ({
+    contributions: [
+      { source: "Search", completions: 40 },
+      { source: "Newsletter", completions },
+    ],
+  });
+  repo.getGoalReport
+    .mockResolvedValueOnce(report(8))
+    .mockResolvedValueOnce(report(40));
+  const result = await request(investigation + "&point=5");
+  expect(await result.json()).toEqual({
+    previous: 80,
+    current: 48,
+    remaining: 0,
+    rows: [
+      { source: "Newsletter", previous: 40, current: 8, delta: -32 },
+      { source: "Search", previous: 40, current: 40, delta: 0 },
+    ],
+  });
+  for (const [index, [query]] of repo.getGoalReport.mock.calls.entries()) {
+    const day = index === 0 ? "02" : "01";
+    expect(query.dateRange.to).toEqual(
+      new Date(`2026-03-${day}T23:59:59.999Z`),
+    );
+    expect(query.firstViewRange).toEqual({
+      from: new Date(`2026-03-${day}T05:00:00Z`),
+      to: new Date(`2026-03-${day}T05:59:59.999Z`),
+    });
+  }
+  expect(findByID).not.toHaveBeenCalled();
+});
+
+it("scopes the visit drilldown to the authorized site, source, filters and full previous period", async () => {
+  repo.getGoalSessions.mockResolvedValue([{ sessionId: "chosen" }]);
+  const response = await request(
+    investigation + "&point=0&sessions=previous&source=News%26more",
+  );
+  expect(await response.json()).toEqual({
+    sessions: [{ sessionId: "chosen" }],
+  });
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
+  expect(repo.getGoalSessions).toHaveBeenCalledWith(
+    {
+      websiteId: "21",
+      domain: site.domain,
+      goal: site.primaryGoal,
+      filters: [{ property: "country", operator: "eq", value: "US" }],
+      dateRange: {
+        from: new Date("2026-03-01T00:00:00Z"),
+        to: new Date("2026-03-01T23:59:59.999Z"),
+      },
+      firstViewRange: {
+        from: new Date("2026-03-01T00:00:00Z"),
+        to: new Date("2026-03-01T00:59:59.999Z"),
+      },
+    },
+    "News&more",
+  );
+  expect(repo.getGoalReport).not.toHaveBeenCalled();
+});
+
+it("protects drilldowns and rejects out-of-range or ambiguous selections", async () => {
+  for (const param of [
+    "point=-1",
+    "point=24",
+    "point=1.5",
+    "point=",
+    "sessions=other",
+    "source=x",
+    "sessions=current&source=%00",
+  ]) {
+    expect((await request(investigation + "&" + param)).status).toBe(400);
+  }
+  expect((await request("sessions=current")).status).toBe(400);
+  access.mockResolvedValue({ error: new NextResponse(null, { status: 403 }) });
+  expect((await request(investigation + "&sessions=previous")).status).toBe(
+    403,
+  );
+  expect(repo.getGoalSessions).not.toHaveBeenCalled();
   expect(repo.getGoalReport).not.toHaveBeenCalled();
 });

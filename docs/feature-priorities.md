@@ -42,7 +42,7 @@ These are documented product capabilities. The table names paid or hosted featur
 | User question | TideMeter today | DataFast | Umami | Plausible |
 | --- | --- | --- | --- | --- |
 | Is tracking working? | [Saved tracking signals and private tests](../README.md#verify-tracking) | [Script and framework guides](https://datafa.st/docs/getting-started) | [Install and check for a visit](https://docs.umami.is/docs/collect-data) | [Automatic check and test traffic excluded from stats](https://plausible.io/docs/troubleshoot-integration) |
-| Did this release help? | [Goal summary and previous-period tables](../apps/web/src/components/analytics/goals-dashboard.tsx), [notes on traffic](../apps/web/src/components/analytics/traffic-chart.tsx), [preset dates](../packages/ui/src/date-range-picker.tsx#L134) | [Conversion trends](https://datafa.st/changelog/metric-trend-charts) and [GitHub commits](https://datafa.st/docs/github-integration) | [Period and year comparisons](https://docs.umami.is/docs/compare) | [Custom comparison periods](https://plausible.io/docs/compare-stats) and [filtered CSV](https://plausible.io/docs/export-stats) |
+| Did this release help? | [Goal trends and previous-period overlays](../apps/web/src/components/analytics/goal-trend-chart.tsx), [shared chart notes](../apps/web/src/components/analytics/chart-notes.tsx), [source and visit drilldowns](../apps/web/src/components/analytics/goal-investigation.tsx) | [Conversion trends](https://datafa.st/changelog/metric-trend-charts) and [GitHub commits](https://datafa.st/docs/github-integration) | [Period and year comparisons](https://docs.umami.is/docs/compare) | [Custom comparison periods](https://plausible.io/docs/compare-stats) and [filtered CSV](https://plausible.io/docs/export-stats) |
 | Which signups were confirmed? | [Browser events](../packages/tracker/src/index.ts#L24) and success pages. Stats require [user access](../apps/web/src/lib/auth.ts#L25). | [Backend goals](https://datafa.st/docs/api/website/goals/create) and [website keys](https://datafa.st/docs/api/authentication) | [Node client](https://docs.umami.is/docs/api/node-client) | [Server events API](https://plausible.io/docs/events-api) |
 | Which source earned money? | An event can carry allowed properties. There is no payment reconciliation or revenue report. | [Payment providers](https://datafa.st/docs/connect-payment-provider) and [Stripe Checkout attribution](https://datafa.st/docs/stripe-checkout-api) | [Revenue events](https://docs.umami.is/docs/revenue) and [Cloud payment and refund imports](https://docs.umami.is/docs/cloud/payment-providers) | [Monetary values on events, Business plan](https://plausible.io/docs/ecommerce-revenue-tracking) |
 | What do visitors do next? | [Individual visits, predefined funnels and identified-account retention](../README.md#features) | [Ordered funnels](https://datafa.st/docs/conversion-funnels) | [Common paths](https://docs.umami.is/docs/journey) and [event cohorts](https://docs.umami.is/docs/cohorts) | [Forward and reverse paths, Business plan](https://plausible.io/docs/user-journeys) |
@@ -59,7 +59,7 @@ Owners can [open a private test](../README.md#try-a-private-test) to see masked 
 
 ### 2. Explain a change in conversions
 
-Add a calendar and a primary-goal line to the existing chart. Show eligible and converted sessions beside the rate. Keep release notes visible. Clicking a point should open that interval with the same segment and a comparison table. Rank sources by the change in converted sessions, retain the underlying counts and link to matching visits for authorized users.
+**Implemented after this review.** Goals now compares conversion rates and completions against the previous period. Select a chart point to see changes by source and open contributing sessions from either period with the same filters. Traffic and Goals share dated deployment and campaign notes.
 
 **Illustrative example** for two weeks around a pricing-page release.
 
@@ -71,7 +71,7 @@ Add a calendar and a primary-goal line to the existing chart. Show eligible and 
 
 Both channel rates held steady. The smaller newsletter audience explains all 32 missing conversions in this example. The owner should check the mailing schedule before rolling back the page. A release note alone cannot establish cause.
 
-For reliable comparisons, join both periods by source before taking the top rows. The [traffic overview](../apps/web/src/app/(app)/[websiteId]/page.tsx#L135-L144) requests ten rows and [traffic percentages](../packages/analytics/src/breakdown.ts#L9-L23) use the displayed rows as their denominator. Label that denominator. Missing from a top-ten list does not imply zero. Export all matching aggregate rows with dates and filters.
+The [source ranking](../apps/web/src/lib/goal-trends.ts) compares all sources with completions in either period before taking the ten largest absolute changes. It counts repeat completions. In the example each converting visit completed the goal once.
 
 ### 3. Count outcomes the backend can confirm
 

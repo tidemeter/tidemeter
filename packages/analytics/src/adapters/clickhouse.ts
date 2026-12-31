@@ -27,6 +27,7 @@ import type {
   GoalProperty,
   GoalOptions,
   GoalResult,
+  GoalSession,
   RetentionQuery,
   RetentionResult,
 } from "../types.js";
@@ -141,6 +142,7 @@ function sessionQuery({
       toUInt32(countIf(e.event_name = 'pageview')) AS pageviews,
       toUInt32(countIf(e.event_name != 'pageview')) AS events,
       ${pageviewFilter ? `countIf(${pageviewFilter}) AS matching_views,` : ""}
+      ${pageviewFilter && hitFilter ? `minIf(event_ms, ${pageviewFilter}) AS first_view_ms,` : ""}
       ${hitFilter ? `countIf(${hitFilter}) AS hits,` : ""}
       count() = 1 AS is_bounce,
       argMin(e.url_path, event_order) AS entry_page,
@@ -541,11 +543,37 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     return row.counts.map(Number);
   }
 
-  async getGoalReport(query: GoalQuery): Promise<GoalResult> {
-    const match = goalMatch(query.goal);
-    // Only the qualifying pageview needs to satisfy the dashboard filters.
-    const scope = this.reportScope(query, `${eventRange} AND ${match}`);
+  private goalScope(query: GoalQuery) {
+    // Choose the bucket after grouping. A later completion in the report
+    // still belongs to the first pageview that matched the filters.
+    const scope = this.reportScope(
+      query,
+      `${eventRange} AND ${goalMatch(query.goal)}`,
+    );
+    const range = query.firstViewRange;
+    return {
+      visits: `SELECT *, coalesce(nullIf(${sessionSource}, ''), 'Direct / unknown') AS goal_source
+        FROM (${scope.visits})
+        ${range ? "WHERE first_view_ms BETWEEN {firstFrom:Int64} AND {firstTo:Int64}" : ""}`,
+      params: {
+        ...scope.params,
+        goal: query.goal.value,
+        ...(range && {
+          firstFrom: range.from.getTime(),
+          firstTo: range.to.getTime(),
+        }),
+      },
+    };
+  }
 
+  async getGoalReport(query: GoalQuery): Promise<GoalResult> {
+    const scope = this.goalScope(query);
+    const { trend } = query;
+    const extraDimensions = trend
+      ? `('trend', toString(least({lastIndex:Int64},
+           intDiv(first_view_ms - {fromMillis:Int64}, {intervalMs:Int64})))),
+         ('contributions', goal_source),`
+      : "";
     const result = await this.client.query({
       query: `
         SELECT breakdown.1 AS dimension, breakdown.2 AS value,
@@ -553,22 +581,59 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
         FROM (${scope.visits})
         ARRAY JOIN [
           ('summary', ''),
-          ('sources', coalesce(nullIf(${sessionSource}, ''), 'Direct / unknown')),
+          ('sources', goal_source),
+          ${extraDimensions}
           ('channels', ${channel}),
           ('campaigns', if(utm_campaign = '', 'No campaign', utm_campaign)),
           ('entryPages', if(entry_page = '', 'Unknown', entry_page))
         ] AS breakdown
         GROUP BY dimension, value
-        ORDER BY sessions DESC, value
-        LIMIT 10 BY dimension
+        HAVING dimension != 'contributions' OR completions > 0
+        ORDER BY if(dimension = 'trend', toUInt64OrZero(value), 0), sessions DESC, value
+        -- Keep every bucket and contributing source in its own limit group.
+        LIMIT 10 BY dimension, if(dimension IN ('trend', 'contributions'), value, '')
       `,
       query_params: {
         ...scope.params,
-        goal: query.goal.value,
+        ...(trend && {
+          intervalMs: trend.intervalMs,
+          lastIndex: trend.count - 1,
+        }),
       },
       format: "JSONEachRow",
     });
     return buildGoalResult(await result.json<GoalRow>());
+  }
+
+  async getGoalSessions(
+    query: GoalQuery,
+    source?: string,
+  ): Promise<GoalSession[]> {
+    const scope = this.goalScope(query);
+    const result = await this.client.query({
+      query: `
+        SELECT visitor_id AS visitorId, id AS sessionId, first_view_ms AS firstView,
+          goal_source AS source, if(entry_page = '', 'Unknown', entry_page) AS entryPage,
+          hits AS completions
+        FROM (${scope.visits})
+        WHERE hits > 0 ${source === undefined ? "" : "AND goal_source = {source:String}"}
+        ORDER BY first_view_ms DESC, id, visitor_id
+        LIMIT 20
+      `,
+      query_params: {
+        ...scope.params,
+        ...(source !== undefined && { source }),
+      },
+      format: "JSONEachRow",
+    });
+    const rows = await result.json<
+      Omit<GoalSession, "completions"> & { completions: string }
+    >();
+    return rows.map((row) => ({
+      ...row,
+      firstView: new Date(Number(row.firstView)).toISOString(),
+      completions: Number(row.completions),
+    }));
   }
 
   async getGoalProperties(
@@ -985,9 +1050,11 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
     limit = 50,
     segment?: VisitorSegment,
   ): Promise<VisitorSession[]> {
-    const visitorIds = segment?.funnel
-      ? [visitorId]
-      : (await this.resolveIdentity(websiteId, visitorId)).visitorIds;
+    const sessionId = segment?.sessionId;
+    const visitorIds =
+      segment?.funnel || sessionId !== undefined
+        ? [visitorId]
+        : (await this.resolveIdentity(websiteId, visitorId)).visitorIds;
     const scope = this.journeyScope({ ...segment, websiteId, dateRange });
 
     // Fetch sessions
@@ -996,12 +1063,14 @@ export class ClickHouseAnalyticsRepository implements AnalyticsRepository {
         SELECT *
         FROM (${scope.visits})
         WHERE visitor_id IN ({visitorIds:Array(String)})
+          ${sessionId !== undefined ? "AND id = {sessionId:String}" : ""}
         ORDER BY started_ms DESC
         LIMIT {limit:UInt32}
       `,
       query_params: {
         ...scope.params,
         visitorIds,
+        ...(sessionId !== undefined && { sessionId }),
         limit: segment?.funnel ? 50 : limit,
       },
       format: "JSONEachRow",

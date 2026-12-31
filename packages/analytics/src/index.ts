@@ -19,6 +19,7 @@ export type {
   GoalMetrics,
   GoalBreakdownRow,
   GoalResult,
+  GoalSession,
   GoalProperty,
   VisitorSummary,
   VisitorSegment,

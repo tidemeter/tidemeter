@@ -23,8 +23,8 @@ The [demo](https://demo.tidemeter.com) opens **Demo Website** without signing in
 ## Features
 
 - Check the live visitor count and compare **website traffic** by channel, page, referrer, device or any of the five UTM tags.
-- Mark deployments and campaigns with **chart notes** to see how traffic changed around them.
-- Measure **goal conversions** by channel, source, campaign and entry page using an existing event or success page.
+- Mark deployments and campaigns with **chart notes** shared between Traffic and Goals.
+- Compare **goal conversions** for an event or success page with the previous period. See which sources gained or lost completions and inspect the visits behind them.
 - Subscribe to **weekly email reports** and get notified when visitors reach selected goals.
 - Save **segments** for your website and reuse them across traffic, goals, funnels, journeys and retention.
 - Build **conversion funnels** from pageviews and custom events. Open the visits where people reached a step or dropped off.
@@ -162,7 +162,9 @@ In **Funnels**, add the page paths `/pricing` and `/signup`, then the event `sig
 
 To investigate drop-off, filter by **Device is mobile**, **Channel is Email** and **Page is /pricing**. Choose [**Save segment**](https://tidemeter.com/docs/dashboard#saved-segments) to reuse these filters on the site. Open a reached or dropped-off count to inspect the matching visits in **User Journeys**. The report keeps the selected dates and counts later steps even if the campaign tag only appeared on the landing page.
 
-In **Traffic → Traffic Over Time**, select **Add note** to mark a release or campaign. Choose a UTC date in the selected range and enter a short description. Website editors can change [chart notes](https://tidemeter.com/docs/dashboard#chart-notes) for the team. Public share links omit them.
+In [**Goals → Goal trends**](https://tidemeter.com/docs/dashboard#goal-trends), select a point on either chart to compare it with the same interval in the previous period. Each visit appears at its first matching pageview, together with all its completions in that report period. **Completion changes by source** ranks the largest gains and losses. Select a source and open a converting session to see its journey.
+
+In **Traffic** or **Goals**, select **Add note** to mark a release or campaign. Choose a UTC date in the selected range and enter a short description. Website editors can change [chart notes](https://tidemeter.com/docs/dashboard#chart-notes) for the team. Public share links omit them.
 
 <details>
 <summary>Tracking script options</summary>

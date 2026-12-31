@@ -1,11 +1,19 @@
 "use client";
 
 import { useState } from "react";
-import type { GoalMetrics, GoalResult } from "@tidemeter/analytics";
+import { useSearchParams } from "next/navigation";
+import type {
+  GoalMetrics,
+  GoalResult,
+  StatsFilter,
+} from "@tidemeter/analytics";
 import { Button, Card } from "@tidemeter/ui";
 import type { getGoalComparison } from "@/lib/goal-report";
+import { formatGoalRate } from "@/lib/goal-trends";
 import { EventProperties } from "./event-properties";
 import { GoalPicker, type GoalPickerProps } from "./goal-picker";
+import type { ChartNotesProps } from "./chart-notes";
+import { GoalInvestigation, SourceInsight } from "./goal-investigation";
 
 const dimensions = [
   { key: "sources", label: "Source" },
@@ -24,8 +32,7 @@ const metrics = [
 function display(data: GoalMetrics, metric: keyof GoalMetrics) {
   const value = data[metric];
   if (value === null) return "—";
-  if (metric === "conversionRate")
-    return value > 0 && value < 0.01 ? "<0.01%" : `${value.toFixed(2)}%`;
+  if (metric === "conversionRate") return formatGoalRate(value);
   return value.toLocaleString("en-US");
 }
 
@@ -33,8 +40,19 @@ type Comparison = Awaited<ReturnType<typeof getGoalComparison>>;
 
 export function GoalsDashboard({
   comparison,
+  dateRange,
+  filters,
+  notes,
+  websiteUpdatedAt,
   ...picker
-}: GoalPickerProps & { comparison: Comparison | null }) {
+}: GoalPickerProps &
+  ChartNotesProps & {
+    filters: StatsFilter[];
+    comparison: Comparison | null;
+  }) {
+  // Reset the selection on navigation, but keep note drafts on a refresh
+  // even when a rolling report's start and end times advance.
+  const search = useSearchParams();
   const [showPrevious, setShowPrevious] = useState(false);
   const report = showPrevious ? comparison?.previous : comparison?.current;
 
@@ -44,9 +62,21 @@ export function GoalsDashboard({
         key={`${picker.goal?.type}:${picker.goal?.value}`}
         {...picker}
       />
-      {comparison && report ? (
+      {comparison && report && picker.goal ? (
         <>
           <GoalSummary {...comparison} />
+          <GoalInvestigation
+            key={search.toString()}
+            websiteId={picker.websiteId}
+            canEdit={picker.canEdit}
+            goal={picker.goal}
+            points={comparison.points}
+            changes={comparison.changes}
+            dateRange={dateRange}
+            filters={filters}
+            notes={notes}
+            websiteUpdatedAt={websiteUpdatedAt}
+          />
           <GoalBreakdown
             report={report}
             showPrevious={showPrevious}
@@ -71,7 +101,7 @@ export function GoalsDashboard({
   );
 }
 
-function GoalSummary({ current, previous }: Comparison) {
+function GoalSummary({ current, previous, changes }: Comparison) {
   return (
     <section aria-label="Same-session conversion" className="space-y-3">
       <h2 className="text-sm font-semibold tracking-wide text-gray-500 uppercase dark:text-gray-400">
@@ -95,6 +125,7 @@ function GoalSummary({ current, previous }: Comparison) {
           </Card>
         ))}
       </div>
+      <SourceInsight changes={changes} />
       <p className="text-sm text-gray-500 dark:text-gray-400">
         A session qualifies with one matching pageview. Repeat completions count
         once toward the rate. Sessions end after 30 minutes of inactivity or at

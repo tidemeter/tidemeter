@@ -29,8 +29,8 @@ function metrics(
   };
 }
 
-// Each eligible session contributes to the total and exactly one row in
-// each breakdown. The databases return only the top ten rows per dimension.
+// The four display breakdowns are capped at ten rows. Trends and source
+// contributions must include every conversion, including long-tail sources.
 export function buildGoalResult(rows: GoalRow[]): GoalResult {
   const result: GoalResult = {
     summary: metrics(0, 0, 0),
@@ -45,8 +45,20 @@ export function buildGoalResult(rows: GoalRow[]): GoalResult {
       Number(row.converted),
       Number(row.completions),
     );
-    if (row.dimension === "summary") result.summary = counts;
-    else result[row.dimension].push({ value: row.value, ...counts });
+    if (row.dimension === "summary") {
+      result.summary = counts;
+    } else if (row.dimension === "trend") {
+      result.trend ??= [];
+      result.trend.push({ index: Number(row.value), ...counts });
+    } else if (row.dimension === "contributions") {
+      result.contributions ??= [];
+      result.contributions.push({
+        source: row.value,
+        completions: counts.completions,
+      });
+    } else {
+      result[row.dimension].push({ value: row.value, ...counts });
+    }
   }
 
   for (const breakdown of [

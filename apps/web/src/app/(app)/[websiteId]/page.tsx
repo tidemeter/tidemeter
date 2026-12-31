@@ -118,6 +118,10 @@ async function getGoals(
         goal={goal}
         options={options}
         comparison={comparison}
+        dateRange={query.dateRange}
+        filters={query.filters ?? []}
+        notes={website.chartNotes ?? []}
+        websiteUpdatedAt={website.updatedAt}
       />
     ),
   };

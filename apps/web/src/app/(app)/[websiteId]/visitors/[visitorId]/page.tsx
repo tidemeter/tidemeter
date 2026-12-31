@@ -3,11 +3,12 @@ import { requireWebsitePageAccess } from "@/lib/websites";
 import { visitorSegment, type JourneyParams } from "@/lib/funnel-report";
 import { reportProps, type ReportParams } from "@/lib/report";
 import { getAnalyticsRepository } from "@/lib/analytics";
+import { databaseText } from "@/lib/validation";
 import { VisitorProfile } from "@/components/analytics/visitor-profile";
 
 interface Props {
   params: Promise<{ websiteId: string; visitorId: string }>;
-  searchParams: Promise<ReportParams & JourneyParams>;
+  searchParams: Promise<ReportParams & JourneyParams & { session?: string }>;
 }
 
 export default async function VisitorProfilePage({
@@ -30,6 +31,11 @@ export default async function VisitorProfilePage({
     sp,
   );
   if (!segment) notFound();
+  if (sp.session !== undefined) {
+    const id = databaseText.min(1).max(64).safeParse(sp.session);
+    if (!id.success || segment.funnel) notFound();
+    segment.sessionId = id.data;
+  }
 
   const repo = await getAnalyticsRepository();
   const profile = await repo.getVisitorProfile(

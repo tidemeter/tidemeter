@@ -7,6 +7,7 @@ import { getPayload } from "payload";
 import config from "@payload-config";
 import { isDemoMode } from "./demo";
 import { goalSchema } from "./goal";
+import { goalBuckets, goalPoints, rankSources } from "./goal-trends";
 import { privacyRules } from "./ingestion/privacy";
 import { getPreviousPeriod } from "./utils/date";
 
@@ -48,18 +49,27 @@ export async function getGoalComparison(
   query: GoalQuery,
 ) {
   const allowed = await allowedGoalProperties(query);
+  const buckets = goalBuckets(query.dateRange);
 
   async function report(period: GoalQuery) {
     const [result, properties] = await Promise.all([
-      repo.getGoalReport(period),
+      repo.getGoalReport({ ...period, trend: buckets.trend }),
       allowed.length ? repo.getGoalProperties(period, allowed) : [],
     ]);
-    return { ...result, properties };
+    const { trend, contributions, ...metrics } = result;
+    return { report: { ...metrics, properties }, trend, contributions };
   }
 
   const [current, previous] = await Promise.all([
     report(query),
     report({ ...query, dateRange: getPreviousPeriod(query.dateRange) }),
   ]);
-  return { current, previous };
+  // Keep the full set of attributed sources on the server. The browser only
+  // needs the largest changes, totals, and aligned chart points.
+  return {
+    current: current.report,
+    previous: previous.report,
+    points: goalPoints(query.dateRange, current.trend, previous.trend),
+    changes: rankSources(current, previous),
+  };
 }

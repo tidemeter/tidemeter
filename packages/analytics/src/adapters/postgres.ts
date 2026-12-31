@@ -48,6 +48,7 @@ import type {
   GoalProperty,
   GoalOptions,
   GoalResult,
+  GoalSession,
   RetentionQuery,
   RetentionResult,
 } from "../types.js";
@@ -521,42 +522,96 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     return row.counts.map(Number);
   }
 
-  async getGoalReport(query: GoalQuery): Promise<GoalResult> {
-    const columns = sessionColumns(query.domain);
-    const match = goalMatch(query.goal);
+  // Assign each visit to its first matching pageview. A selected bucket filters
+  // those visits only after counting all completions in the full report range.
+  private goalVisits(query: GoalQuery) {
+    const range = query.firstViewRange;
+    const eligible = range
+      ? sql`first_view BETWEEN ${range.from.toISOString()} AND ${range.to.toISOString()}`
+      : sql`first_view IS NOT NULL`;
 
-    // Qualify visits by matching pageviews without filtering away later goals.
-    // Entry attribution uses the complete session even if it began before the range.
-    const rows = await this.db.execute<GoalRow>(sql`
-      WITH visits AS (
-        SELECT session_id, visitor_id, count(*) FILTER (WHERE ${match}) AS hits
+    return sql`
+      SELECT matched.*, sessions.id AS available_session,
+        coalesce(nullif(${sessionSource(query.domain)}, ''), 'Direct / unknown') AS source,
+        ${sessionColumns(query.domain).channel} AS channel,
+        coalesce(nullif(utm_campaign, ''), 'No campaign') AS campaign,
+        coalesce(nullif(entry_page, ''), 'Unknown') AS entry_page
+      FROM (
+        SELECT session_id, visitor_id,
+          min("timestamp") FILTER (WHERE ${this.pageviewWhere(query)}) AS first_view,
+          count(*) FILTER (WHERE ${goalMatch(query.goal)}) AS hits
         FROM ${pageEvents}
         WHERE ${this.eventRange(query)}
         GROUP BY session_id, visitor_id
-        HAVING bool_or(${this.pageviewWhere(query)})
-      ), ranked AS (
+      ) AS matched
+      LEFT JOIN ${sessions} ON sessions.id = matched.session_id
+        AND sessions.website_id = ${query.websiteId}
+        AND sessions.visitor_id = matched.visitor_id
+      WHERE ${eligible}
+    `;
+  }
+
+  async getGoalReport(query: GoalQuery): Promise<GoalResult> {
+    const { trend } = query;
+    const trendDimension = trend
+      ? sql`, ('trend', least(${trend.count - 1}, floor((extract(epoch from first_view) * 1000
+          - ${query.dateRange.from.getTime()}) / ${trend.intervalMs}))::text)`
+      : sql``;
+    // Reuse the full source totals before the display limit folds the tail into Other.
+    const contributions = trend
+      ? sql`UNION ALL
+          SELECT 'contributions', value, sessions, converted, completions, position
+          FROM ranked WHERE dimension = 'sources' AND completions > 0`
+      : sql``;
+
+    const rows = await this.db.execute<GoalRow>(sql`
+      WITH visits AS (${this.goalVisits(query)}), ranked AS (
         SELECT dimension, value, count(*) AS sessions,
           count(*) FILTER (WHERE hits > 0) AS converted, sum(hits) AS completions,
           row_number() OVER (
-            PARTITION BY dimension ORDER BY count(*) DESC, value COLLATE "C"
+            PARTITION BY dimension ORDER BY
+              CASE WHEN dimension = 'trend' THEN value::bigint END,
+              count(*) DESC, value COLLATE "C"
           ) AS position
         FROM visits
-        LEFT JOIN ${sessions} ON sessions.id = visits.session_id
-          AND sessions.website_id = ${query.websiteId}
-          AND sessions.visitor_id = visits.visitor_id
         CROSS JOIN LATERAL (VALUES
           ('summary', ''),
-          ('sources', coalesce(nullif(${sessionSource(query.domain)}, ''), 'Direct / unknown')),
-          ('channels', ${columns.channel}),
-          ('campaigns', coalesce(nullif(utm_campaign, ''), 'No campaign')),
-          ('entryPages', coalesce(nullif(entry_page, ''), 'Unknown'))
+          ('sources', source),
+          ('channels', channel),
+          ('campaigns', campaign),
+          ('entryPages', entry_page)
+          ${trendDimension}
         ) AS breakdown(dimension, value)
         GROUP BY dimension, value
       )
-      SELECT dimension, value, sessions, converted, completions
-      FROM ranked WHERE position <= 10 ORDER BY dimension, position
+      SELECT * FROM ranked WHERE position <= 10 OR dimension = 'trend'
+      ${contributions}
+      ORDER BY dimension, position
     `);
     return buildGoalResult(rows);
+  }
+
+  async getGoalSessions(
+    query: GoalQuery,
+    source?: string,
+  ): Promise<GoalSession[]> {
+    const rows = await this.db.execute<
+      Omit<GoalSession, "completions"> & { completions: string }
+    >(sql`
+      SELECT visitor_id AS "visitorId", session_id AS "sessionId",
+        first_view AS "firstView", source, entry_page AS "entryPage", hits AS completions
+      FROM (${this.goalVisits(query)}) AS visits
+      -- Retention can remove the timeline before its last goal events expire.
+      WHERE hits > 0 AND available_session IS NOT NULL
+        ${source === undefined ? sql`` : sql`AND source = ${source}`}
+      ORDER BY first_view DESC, session_id, visitor_id
+      LIMIT 20
+    `);
+    return rows.map((row) => ({
+      ...row,
+      firstView: new Date(row.firstView).toISOString(),
+      completions: Number(row.completions),
+    }));
   }
 
   async getGoalProperties(
@@ -840,10 +895,12 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
     limit = 50,
     segment?: VisitorSegment,
   ): Promise<VisitorSession[]> {
-    // A funnel tracks daily visitor IDs independently, even for linked accounts.
-    const visitorIds = segment?.funnel
-      ? [visitorId]
-      : (await this.resolveIdentity(websiteId, visitorId)).visitorIds;
+    // Funnels and specific visits stay scoped to the original daily visitor.
+    const sessionId = segment?.sessionId;
+    const visitorIds =
+      segment?.funnel || sessionId !== undefined
+        ? [visitorId]
+        : (await this.resolveIdentity(websiteId, visitorId)).visitorIds;
 
     // Fetch sessions
     const sessionRows = await this.db
@@ -853,6 +910,7 @@ export class PostgresAnalyticsRepository implements AnalyticsRepository {
         and(
           this.journeyWhere(websiteId, dateRange, segment),
           inArray(sessions.visitorId, visitorIds),
+          sessionId === undefined ? undefined : eq(sessions.id, sessionId),
         ),
       )
       .orderBy(desc(sessions.startedAt))

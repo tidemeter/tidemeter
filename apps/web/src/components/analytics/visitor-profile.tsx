@@ -69,6 +69,8 @@ export function VisitorProfile({
   funnel,
 }: VisitorProfileProps) {
   const search = useSearchParams();
+  const visitorParams = new URLSearchParams(search);
+  visitorParams.delete("session");
   const [activeTab, setActiveTab] = useState<ProfileTab>("sessions");
   const { visitor, devices, recentSessions, activityHeatmap } = profile;
 
@@ -88,7 +90,7 @@ export function VisitorProfile({
         </Link>
         <span>/</span>
         <Link
-          href={`/${websiteId}/visitors?${search}`}
+          href={`/${websiteId}/visitors?${visitorParams}`}
           className="hover:text-primary-600 dark:hover:text-primary-400"
         >
           Visitors
@@ -141,11 +143,13 @@ export function VisitorProfile({
         </div>
       </div>
 
-      {(funnel || search.has("filters")) && (
+      {(funnel || search.has("filters") || search.has("session")) && (
         <p className="text-sm text-gray-500 dark:text-gray-400">
           {funnel
             ? "Sessions & Journeys shows the visit that reached this step."
-            : "Sessions & Journeys shows visits matching your filters."}{" "}
+            : search.has("session")
+              ? "Sessions & Journeys shows the selected visit."
+              : "Sessions & Journeys shows visits matching your filters."}{" "}
           Profile totals include all visits.
         </p>
       )}

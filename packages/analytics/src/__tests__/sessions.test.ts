@@ -606,6 +606,159 @@ for (const { type, url } of databases) {
   );
 
   it.skipIf(!url)(
+    `${type} attributes later goals to the visit's first matching pageview`,
+    async () => {
+      const repo = await createAnalyticsRepository(
+        type === "postgresql" ? { type, url } : { type, clickhouseUrl: url },
+      );
+      const websiteId = randomUUID();
+      const first = { websiteId, sessionId: randomUUID() };
+      const next = { websiteId, sessionId: randomUUID() };
+      const signup = { ...first, eventName: "signup" };
+      const query = {
+        websiteId,
+        domain: "example.com",
+        dateRange: { from: new Date(start + 125), to: dateRange.to },
+        goal: { type: "event" as const, value: "signup" },
+        filters: [
+          { property: "url_path", operator: "eq" as const, value: "/pricing" },
+        ],
+        trend: { intervalMs: 1000, count: 60 },
+      };
+      try {
+        await repo.insertEvents([
+          event(0, "/landing", { ...first, utmSource: "newsletter" }),
+          event(0.5, "/about", first),
+          // Opposite sides of the bucket boundary, one millisecond apart.
+          event(2.124, "/pricing", first),
+          event(2.125, "/pricing", next),
+          event(2.2, "/signup", signup),
+          event(2.3, "/pricing", first),
+          event(4, "/signup", signup),
+          event(5, "/success", first),
+        ]);
+        const report = await repo.getGoalReport(query);
+        expect(report.trend).toMatchObject([
+          { index: 1, sessions: 1, convertedSessions: 1, completions: 2 },
+          { index: 2, sessions: 1, convertedSessions: 0, completions: 0 },
+        ]);
+        expect(report.contributions).toEqual([
+          { source: "newsletter", completions: 2 },
+        ]);
+
+        const selected = {
+          ...query,
+          firstViewRange: {
+            from: new Date(start + 1_125),
+            to: new Date(start + 2_124),
+          },
+        };
+        const sessions = await repo.getGoalSessions(selected, "newsletter");
+        expect(sessions).toEqual([
+          {
+            visitorId: "visitor",
+            sessionId: first.sessionId,
+            firstView: "2026-01-01T10:00:02.124Z",
+            source: "newsletter",
+            entryPage: "/landing",
+            completions: 2,
+          },
+        ]);
+        expect(await repo.getGoalSessions(selected, "news%")).toEqual([]);
+        expect(
+          await repo.getGoalSessions({
+            ...selected,
+            goal: { type: "page", value: "/success" },
+          }),
+        ).toEqual([{ ...sessions[0], completions: 1 }]);
+
+        const [{ visitorId, sessionId }] = sessions;
+        const journey = await repo.getVisitorSessions(
+          websiteId,
+          visitorId,
+          query.dateRange,
+          1,
+          { sessionId },
+        );
+        expect(journey).toMatchObject([{ sessionId, entryPage: "/landing" }]);
+
+        const later = {
+          ...query,
+          firstViewRange: {
+            from: new Date(start + 2_125),
+            to: new Date(start + 3_124),
+          },
+        };
+        expect((await repo.getGoalReport(later)).summary).toMatchObject({
+          sessions: 1,
+          completions: 0,
+        });
+        expect(await repo.getGoalSessions(later)).toEqual([]);
+      } finally {
+        await repo.close();
+      }
+    },
+  );
+
+  it.skipIf(!url)(
+    `${type} keeps every goal bucket and source contribution beyond the top ten`,
+    async () => {
+      const repo = await createAnalyticsRepository(
+        type === "postgresql" ? { type, url } : { type, clickhouseUrl: url },
+      );
+      const websiteId = randomUUID();
+      const sources = Array.from({ length: 21 }, (_, i) => `source-${i + 10}`);
+      const query = {
+        websiteId,
+        domain: "example.com",
+        dateRange,
+        goal: { type: "page" as const, value: "/success" },
+        trend: { intervalMs: 1000, count: 60 },
+      };
+      try {
+        await repo.insertEvents(
+          sources.map((utmSource, i) =>
+            event(i, "/success", {
+              websiteId,
+              sessionId: randomUUID(),
+              utmSource,
+            }),
+          ),
+        );
+        const report = await repo.getGoalReport(query);
+        expect(report.sources.at(-1)).toMatchObject({
+          other: true,
+          completions: 11,
+        });
+        expect(report.trend?.map((row) => row.index)).toEqual(
+          sources.map((_, i) => i),
+        );
+        expect(report.contributions).toEqual(
+          sources.map((source) => ({ source, completions: 1 })),
+        );
+        // A rolling range ending at exactly 20 seconds has 20 intervals.
+        // The last one includes visits at both 19 and 20 seconds.
+        const rolling = await repo.getGoalReport({
+          ...query,
+          dateRange: { from: dateRange.from, to: new Date(start + 20_000) },
+          trend: { intervalMs: 1000, count: 20 },
+        });
+        expect(rolling.trend).toHaveLength(20);
+        expect(rolling.trend?.at(-1)).toMatchObject({
+          index: 19,
+          completions: 2,
+        });
+        const sessions = await repo.getGoalSessions(query);
+        expect(sessions.map((row) => row.source)).toEqual(
+          sources.slice(1).reverse(),
+        );
+      } finally {
+        await repo.close();
+      }
+    },
+  );
+
+  it.skipIf(!url)(
     `${type} counts only allowed properties on goal events in eligible visits`,
     async () => {
       const repo = await createAnalyticsRepository(
@@ -1252,6 +1405,7 @@ it.skipIf(!process.env.TEST_POSTGRES_URL)(
       ]);
       // The session expires by start time, leaving the last two events.
       await repo.deleteAnalyticsBefore(websiteId, new Date(start + 500));
+      expect(await repo.getGoalSessions(query)).toEqual([]);
       expect((await repo.getGoalReport(query)).summary).toMatchObject({
         sessions: 1,
         completions: 1,
