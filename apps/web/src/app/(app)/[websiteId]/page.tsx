@@ -3,11 +3,12 @@ import {
   requireWebsitePageAccess,
   type WebsitePageAccess,
 } from "@/lib/websites";
-import { reportProps, type ReportParams } from "@/lib/report";
+import { reportProps, type ReportParams, type ReportProps } from "@/lib/report";
 import { isDemoMode } from "@/lib/demo";
 import { getAnalyticsRepository } from "@/lib/analytics";
 import { goalSchema } from "@/lib/goal";
 import { getGoalComparison, getGoalOptions } from "@/lib/goal-report";
+import { goalBuckets } from "@/lib/goal-trends";
 import { GoalsDashboard } from "@/components/analytics/goals-dashboard";
 import { getPreviousPeriod, inferInterval } from "@/lib/utils/date";
 import { AnalyticsOverview } from "@/components/analytics/overview";
@@ -86,9 +87,11 @@ export default async function WebsiteAnalyticsPage({
   );
 }
 
+type ReportQuery = StatsQuery & Pick<ReportProps, "dateRange">;
+
 async function getGoals(
   repo: AnalyticsRepository,
-  query: StatsQuery,
+  query: ReportQuery,
   { website, publicId, canEdit }: WebsitePageAccess,
   { type, value }: { type?: string; value?: string },
 ) {
@@ -103,7 +106,11 @@ async function getGoals(
   const [options, comparison] = await Promise.all([
     getGoalOptions(repo, query),
     goal
-      ? getGoalComparison(repo, { ...query, domain: website.domain, goal })
+      ? getGoalComparison(
+          repo,
+          { ...query, domain: website.domain, goal },
+          goalBuckets(query.dateRange, query.dateRange.comparison),
+        )
       : null,
   ]);
 
@@ -129,13 +136,14 @@ async function getGoals(
 
 async function getTraffic(
   repo: AnalyticsRepository,
-  query: StatsQuery,
+  query: ReportQuery,
   { website, publicId, canEdit }: WebsitePageAccess,
 ) {
-  const interval = inferInterval(query.dateRange);
+  const { comparison } = query.dateRange;
+  const interval = inferInterval(query.dateRange, comparison);
   const previousQuery = {
     ...query,
-    dateRange: getPreviousPeriod(query.dateRange),
+    dateRange: comparison ?? getPreviousPeriod(query.dateRange),
   };
   const [stats, previousStats, timeSeries, previousTimeSeries, ...breakdowns] =
     await Promise.all([
@@ -165,6 +173,7 @@ async function getTraffic(
         notes={website.chartNotes ?? []}
         dateRange={query.dateRange}
         series={timeSeries}
+        comparison={comparison}
         previous={previousTimeSeries.data}
       />
     ),

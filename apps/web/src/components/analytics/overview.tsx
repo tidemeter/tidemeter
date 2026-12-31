@@ -9,7 +9,7 @@ import type { ReportProps } from "@/lib/report";
 import { useReport } from "./use-report";
 import { FilterBar } from "./filter-bar";
 
-import { formatNumber, formatDuration } from "@/lib/utils/date";
+import { formatNumber, formatDuration, rangeSpan } from "@/lib/utils/date";
 import type {
   StatsResult,
   BreakdownResult,
@@ -40,8 +40,7 @@ function SectionHeader({ children }: { children: React.ReactNode }) {
 }
 
 function calcChange(current: number, previous: number): number | undefined {
-  if (previous === 0 && current === 0) return undefined;
-  if (previous === 0) return 100;
+  if (previous === 0) return undefined;
   return ((current - previous) / previous) * 100;
 }
 
@@ -198,7 +197,11 @@ export function AnalyticsOverview(props: AnalyticsOverviewProps) {
               Retention
             </Button>
           </Link>
-          <DateRangePicker value={currentRange} onChange={onDateChange} />
+          <DateRangePicker
+            value={currentRange}
+            onChange={onDateChange}
+            allowComparison
+          />
         </div>
       </div>
 
@@ -229,6 +232,15 @@ export function AnalyticsOverview(props: AnalyticsOverviewProps) {
         </nav>
         <FilterBar {...filterBar} />
       </div>
+      {/* Rolling presets include one extra millisecond at the end. */}
+      {currentRange.comparison &&
+        Math.abs(rangeSpan(currentRange) - rangeSpan(currentRange.comparison)) >
+          1 && (
+          <p className="text-sm text-gray-500 dark:text-gray-400">
+            The periods differ in length. Totals cover each full range. Charts
+            start both periods together and stop at the end of the main range.
+          </p>
+        )}
       {report.view === "goals" ? (
         report.panel
       ) : (
@@ -237,6 +249,23 @@ export function AnalyticsOverview(props: AnalyticsOverviewProps) {
     </div>
   );
 }
+
+const trafficMetrics = [
+  { title: "Unique Visitors", key: "visitors", format: formatNumber },
+  { title: "Total Pageviews", key: "pageviews", format: formatNumber },
+  { title: "Sessions", key: "sessions", format: formatNumber },
+  {
+    title: "Views / Visit",
+    key: "viewsPerVisit",
+    format: (v: number) => v.toFixed(1),
+  },
+  {
+    title: "Bounce Rate",
+    key: "bounceRate",
+    format: (v: number) => `${(v * 100).toFixed(1)}%`,
+  },
+  { title: "Avg. Duration", key: "avgDuration", format: formatDuration },
+] as const;
 
 function TrafficReport({
   stats,
@@ -249,40 +278,15 @@ function TrafficReport({
     <>
       {/* Key metrics — 6 stat cards with comparison */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        <StatCard
-          title="Unique Visitors"
-          value={formatNumber(stats.visitors)}
-          change={calcChange(stats.visitors, previousStats.visitors)}
-        />
-        <StatCard
-          title="Total Pageviews"
-          value={formatNumber(stats.pageviews)}
-          change={calcChange(stats.pageviews, previousStats.pageviews)}
-        />
-        <StatCard
-          title="Sessions"
-          value={formatNumber(stats.sessions)}
-          change={calcChange(stats.sessions, previousStats.sessions)}
-        />
-        <StatCard
-          title="Views / Visit"
-          value={stats.viewsPerVisit.toFixed(1)}
-          change={calcChange(stats.viewsPerVisit, previousStats.viewsPerVisit)}
-        />
-        <StatCard
-          title="Bounce Rate"
-          value={`${(stats.bounceRate * 100).toFixed(1)}%`}
-          change={
-            previousStats.bounceRate > 0
-              ? calcChange(stats.bounceRate, previousStats.bounceRate)
-              : undefined
-          }
-        />
-        <StatCard
-          title="Avg. Duration"
-          value={formatDuration(stats.avgDuration)}
-          change={calcChange(stats.avgDuration, previousStats.avgDuration)}
-        />
+        {trafficMetrics.map(({ title, key, format }) => (
+          <StatCard
+            key={key}
+            title={title}
+            value={format(stats[key])}
+            comparison={format(previousStats[key])}
+            change={calcChange(stats[key], previousStats[key])}
+          />
+        ))}
       </div>
 
       {/* Time series chart */}

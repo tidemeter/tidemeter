@@ -3,6 +3,7 @@ import type { GoalProperty } from "@tidemeter/analytics";
 import { Card } from "@tidemeter/ui";
 
 interface Props {
+  baseline?: string;
   current: GoalProperty[];
   previous: GoalProperty[];
   completions: number;
@@ -10,6 +11,7 @@ interface Props {
 }
 
 export function EventProperties({
+  baseline = "Previous",
   current,
   previous,
   completions,
@@ -31,7 +33,7 @@ export function EventProperties({
         <div>
           <h2 className="font-semibold">Event properties</h2>
           <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            {showPrevious ? "Previous period" : "Current period"}
+            {showPrevious ? baseline : "Current"} period
             {key && (
               <>
                 {" · "}

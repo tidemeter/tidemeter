@@ -7,7 +7,7 @@ import type {
   GoalResult,
   StatsFilter,
 } from "@tidemeter/analytics";
-import { Button, Card } from "@tidemeter/ui";
+import { Button, Card, type DateRange } from "@tidemeter/ui";
 import type { getGoalComparison } from "@/lib/goal-report";
 import { formatGoalRate } from "@/lib/goal-trends";
 import { EventProperties } from "./event-properties";
@@ -47,6 +47,7 @@ export function GoalsDashboard({
   ...picker
 }: GoalPickerProps &
   ChartNotesProps & {
+    dateRange: DateRange;
     filters: StatsFilter[];
     comparison: Comparison | null;
   }) {
@@ -54,6 +55,7 @@ export function GoalsDashboard({
   // even when a rolling report's start and end times advance.
   const search = useSearchParams();
   const [showPrevious, setShowPrevious] = useState(false);
+  const baseline = dateRange.comparison ? "Comparison" : "Previous";
   const report = showPrevious ? comparison?.previous : comparison?.current;
 
   return (
@@ -64,12 +66,13 @@ export function GoalsDashboard({
       />
       {comparison && report && picker.goal ? (
         <>
-          <GoalSummary {...comparison} />
+          <GoalSummary {...comparison} baseline={baseline} />
           <GoalInvestigation
             key={search.toString()}
             websiteId={picker.websiteId}
             canEdit={picker.canEdit}
             goal={picker.goal}
+            baseline={baseline}
             points={comparison.points}
             changes={comparison.changes}
             dateRange={dateRange}
@@ -78,12 +81,14 @@ export function GoalsDashboard({
             websiteUpdatedAt={websiteUpdatedAt}
           />
           <GoalBreakdown
+            baseline={baseline}
             report={report}
             showPrevious={showPrevious}
             onPeriodChange={setShowPrevious}
           />
           {picker.goal?.type === "event" && (
             <EventProperties
+              baseline={baseline}
               current={comparison.current.properties}
               previous={comparison.previous.properties}
               completions={report.summary.completions}
@@ -101,7 +106,12 @@ export function GoalsDashboard({
   );
 }
 
-function GoalSummary({ current, previous, changes }: Comparison) {
+function GoalSummary({
+  current,
+  previous,
+  changes,
+  baseline,
+}: Comparison & { baseline: string }) {
   return (
     <section aria-label="Same-session conversion" className="space-y-3">
       <h2 className="text-sm font-semibold tracking-wide text-gray-500 uppercase dark:text-gray-400">
@@ -117,7 +127,7 @@ function GoalSummary({ current, previous, changes }: Comparison) {
               {display(current.summary, key)}
             </p>
             <p className="text-xs text-gray-500 dark:text-gray-400">
-              Previous period{" "}
+              {baseline} period{" "}
               <span className="font-medium">
                 {display(previous.summary, key)}
               </span>
@@ -142,10 +152,12 @@ function GoalSummary({ current, previous, changes }: Comparison) {
 }
 
 function GoalBreakdown({
+  baseline,
   report,
   showPrevious,
   onPeriodChange,
 }: {
+  baseline: string;
   report: GoalResult;
   showPrevious: boolean;
   onPeriodChange: (previous: boolean) => void;
@@ -177,7 +189,7 @@ function GoalBreakdown({
             checked={showPrevious}
             onChange={(event) => onPeriodChange(event.target.checked)}
           />
-          Show previous period
+          Show {baseline.toLowerCase()} period
         </label>
       </div>
       {rows.length ? (
@@ -185,7 +197,7 @@ function GoalBreakdown({
           <table className="w-full text-right text-sm tabular-nums">
             <caption className="sr-only">
               Conversions by {dimension.label} for the{" "}
-              {showPrevious ? "previous" : "current"} period
+              {showPrevious ? baseline.toLowerCase() : "current"} period
             </caption>
             <thead className="bg-gray-50 text-xs font-medium text-gray-500 dark:bg-gray-800/60 dark:text-gray-400">
               <tr>

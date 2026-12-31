@@ -71,6 +71,7 @@ export function VisitorProfile({
   const search = useSearchParams();
   const visitorParams = new URLSearchParams(search);
   visitorParams.delete("session");
+  visitorParams.delete("sessionPeriod");
   const [activeTab, setActiveTab] = useState<ProfileTab>("sessions");
   const { visitor, devices, recentSessions, activityHeatmap } = profile;
 

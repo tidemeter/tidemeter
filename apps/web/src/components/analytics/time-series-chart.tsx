@@ -20,22 +20,48 @@ import type { ChartNote } from "@/lib/chart-notes";
 interface TimeSeriesChartProps {
   data: TimeSeriesPoint[];
   previousData?: TimeSeriesPoint[];
+  customComparison?: boolean;
   isLoading: boolean;
   interval?: TimeInterval;
   notes?: ChartNote[];
   children?: React.ReactNode;
 }
 
-function formatDate(dateStr: string): string {
-  return new Date(dateStr.slice(0, 10)).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
+const day = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+const fullDate = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+const month = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+function formatDate(
+  date: string,
+  interval: TimeInterval = "day",
+  full = false,
+) {
+  const start = new Date(date.slice(0, 10));
+  if (interval === "month") return month.format(start);
+  const label = (full ? fullDate : day).format(start);
+  if (interval === "week") return `Week of ${label}`;
+  if (interval === "hour") {
+    const time = date.slice(11, 16);
+    return full ? `${label}, ${time} UTC` : time;
+  }
+  return label;
 }
 
-// Both databases return only buckets with traffic. Keep the original axis
-// values and comparison positions, even when a note falls on an empty day.
+// Match each note to the calendar bucket used by both databases.
 export function noteMarkers(
   data: TimeSeriesPoint[],
   interval: TimeInterval,
@@ -91,16 +117,23 @@ interface ChartPoint extends TimeSeriesPoint {
 interface ChartTooltipProps {
   active?: boolean;
   payload?: Array<{ payload?: ChartPoint }>;
+  interval: TimeInterval;
+  comparisonLabel: string;
 }
 
-function ChartTooltip({ active, payload }: ChartTooltipProps) {
+function ChartTooltip({
+  active,
+  payload,
+  interval,
+  comparisonLabel,
+}: ChartTooltipProps) {
   const data = payload?.[0]?.payload;
   if (!active || !data) return null;
 
   return (
     <div className="rounded-xl border border-gray-200 bg-white px-3 py-2 text-[13px] shadow-lg dark:border-gray-700 dark:bg-gray-900">
       <p className="mb-1 font-semibold text-gray-900 dark:text-white">
-        {formatDate(data.date)}
+        {formatDate(data.date, interval, true)}
       </p>
       <p className="text-primary-600 dark:text-primary-400">
         Visitors: {data.visitors}
@@ -116,7 +149,7 @@ function ChartTooltip({ active, payload }: ChartTooltipProps) {
       </p>
       {data.prevDate && (
         <p className="mt-1 text-xs text-gray-400">
-          Previous: {formatDate(data.prevDate)}
+          {comparisonLabel} · {formatDate(data.prevDate, interval, true)}
         </p>
       )}
       {data.notes?.slice(0, 2).map((note) => (
@@ -144,6 +177,7 @@ type ChartStyle = "area" | "bar";
 export function TimeSeriesChart({
   data,
   previousData,
+  customComparison,
   isLoading,
   interval = "day",
   notes = [],
@@ -199,6 +233,10 @@ export function TimeSeriesChart({
   }
 
   const hasPrevious = previousData && previousData.length > 0;
+  const comparisonLabel = customComparison ? "Comparison" : "Previous";
+  const tooltip = (
+    <ChartTooltip interval={interval} comparisonLabel={comparisonLabel} />
+  );
   const markers = noteMarkers(data, interval, notes);
   const lines = Array.from(markers.keys(), (date) => (
     <ReferenceLine
@@ -215,7 +253,8 @@ export function TimeSeriesChart({
     />
   ));
 
-  // Merge previous period data by index so both periods align on the same x-axis
+  // TrafficChart supplies gap-filled calendars. A shorter comparison ends
+  // at its own last bucket, leaving the rest of the primary axis unpaired.
   const chartData: ChartPoint[] = data.map((point, i) => ({
     ...point,
     notes: markers.get(point.date),
@@ -230,7 +269,7 @@ export function TimeSeriesChart({
 
   const xAxisProps = {
     dataKey: "date" as const,
-    tickFormatter: formatDate,
+    tickFormatter: (date: string) => formatDate(date, interval),
     tick: { fontSize: 12, fill: "#94a3b8" },
     axisLine: false,
     tickLine: false,
@@ -252,7 +291,13 @@ export function TimeSeriesChart({
   return (
     <Card className="animate-fade-in p-6">
       {/* Chart style toggle */}
-      <div className="mb-4 flex items-center justify-end">
+      <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
+        {customComparison && hasPrevious && (
+          <span className="mr-auto text-xs text-gray-500 dark:text-gray-400">
+            {chartStyle === "area" ? "Dashed lines" : "Lighter bars"} show the
+            comparison period.
+          </span>
+        )}
         <div className="inline-flex items-center rounded-lg border border-gray-200 bg-gray-50 p-0.5 dark:border-gray-700 dark:bg-gray-800/60">
           <button
             type="button"
@@ -327,7 +372,7 @@ export function TimeSeriesChart({
             <CartesianGrid {...gridProps} />
             <XAxis {...xAxisProps} />
             <YAxis {...yAxisProps} />
-            <Tooltip content={<ChartTooltip />} />
+            <Tooltip content={tooltip} />
             {lines}
             <Area
               type="monotone"
@@ -335,6 +380,7 @@ export function TimeSeriesChart({
               stroke="#3b82f6"
               fill="url(#visitorsGradient)"
               strokeWidth={2}
+              dot={chartData.length === 1}
               name="Visitors"
               animationDuration={600}
             />
@@ -344,6 +390,7 @@ export function TimeSeriesChart({
               stroke="#8b5cf6"
               fill="url(#pageviewsGradient)"
               strokeWidth={2}
+              dot={chartData.length === 1}
               name="Pageviews"
               animationDuration={600}
             />
@@ -356,7 +403,8 @@ export function TimeSeriesChart({
                 strokeWidth={1.5}
                 strokeDasharray="4 3"
                 strokeOpacity={0.45}
-                name="Prev. Visitors"
+                dot={previousData.length === 1}
+                name={`${comparisonLabel} visitors`}
                 animationDuration={600}
               />
             )}
@@ -369,7 +417,8 @@ export function TimeSeriesChart({
                 strokeWidth={1.5}
                 strokeDasharray="4 3"
                 strokeOpacity={0.45}
-                name="Prev. Pageviews"
+                dot={previousData.length === 1}
+                name={`${comparisonLabel} pageviews`}
                 animationDuration={600}
               />
             )}
@@ -377,7 +426,7 @@ export function TimeSeriesChart({
         </ResponsiveContainer>
       ) : (
         <ResponsiveContainer width="100%" height={300}>
-          <BarChart data={chartData} barGap={2}>
+          <BarChart data={chartData} barGap={customComparison ? 0 : 2}>
             <defs>
               <linearGradient id="visitorsBarGrad" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#60a5fa" stopOpacity={0.9} />
@@ -391,7 +440,7 @@ export function TimeSeriesChart({
             <CartesianGrid {...gridProps} />
             <XAxis {...xAxisProps} />
             <YAxis {...yAxisProps} />
-            <Tooltip content={<ChartTooltip />} />
+            <Tooltip content={tooltip} />
             {lines}
             <Bar
               dataKey="visitors"
@@ -400,6 +449,16 @@ export function TimeSeriesChart({
               name="Visitors"
               animationDuration={600}
             />
+            {customComparison && hasPrevious && (
+              <Bar
+                dataKey="prevVisitors"
+                fill="#3b82f6"
+                fillOpacity={0.35}
+                radius={[4, 4, 0, 0]}
+                name="Comparison visitors"
+                animationDuration={600}
+              />
+            )}
             <Bar
               dataKey="pageviews"
               fill="url(#pageviewsBarGrad)"
@@ -407,6 +466,16 @@ export function TimeSeriesChart({
               name="Pageviews"
               animationDuration={600}
             />
+            {customComparison && hasPrevious && (
+              <Bar
+                dataKey="prevPageviews"
+                fill="#8b5cf6"
+                fillOpacity={0.35}
+                radius={[4, 4, 0, 0]}
+                name="Comparison pageviews"
+                animationDuration={600}
+              />
+            )}
           </BarChart>
         </ResponsiveContainer>
       )}

@@ -10,12 +10,39 @@ export function reportHref(
   extra: Record<string, string> = {},
 ) {
   const params = new URLSearchParams();
-  for (const key of ["from", "to", "label", "filters"]) {
+  for (const key of [
+    "from",
+    "to",
+    "label",
+    "compareFrom",
+    "compareTo",
+    "filters",
+  ]) {
     const value = search.get(key);
     if (value) params.set(key, value);
   }
   for (const [key, value] of Object.entries(extra)) params.set(key, value);
   return params.size ? `${path}?${params}` : path;
+}
+
+export function reportParams(
+  range: DateRange,
+  filters: StatsFilter[],
+  params = new URLSearchParams(),
+) {
+  params.set("from", range.from.toISOString());
+  params.set("to", range.to.toISOString());
+  params.set("label", range.label);
+  if (range.comparison) {
+    params.set("compareFrom", range.comparison.from.toISOString());
+    params.set("compareTo", range.comparison.to.toISOString());
+  } else {
+    params.delete("compareFrom");
+    params.delete("compareTo");
+  }
+  if (filters.length) params.set("filters", JSON.stringify(filters));
+  else params.delete("filters");
+  return params;
 }
 
 export function useReport({
@@ -30,23 +57,21 @@ export function useReport({
   const pathname = usePathname();
   const search = useSearchParams();
 
-  function reportParams(range: DateRange, nextFilters: StatsFilter[]) {
-    const params = new URLSearchParams(search);
-    params.set("from", range.from.toISOString());
-    params.set("to", range.to.toISOString());
-    params.set("label", range.label);
-    if (nextFilters.length) params.set("filters", JSON.stringify(nextFilters));
-    else params.delete("filters");
-    return params;
-  }
-
   function updateReport(range: DateRange, nextFilters: StatsFilter[]) {
-    const params = reportParams(range, nextFilters);
+    const params = reportParams(
+      range,
+      nextFilters,
+      new URLSearchParams(search),
+    );
     params.delete("page");
     router.push(`${pathname}?${params}`);
   }
 
-  const params = reportParams(currentRange, filters);
+  const params = reportParams(
+    currentRange,
+    filters,
+    new URLSearchParams(search),
+  );
   return {
     currentRange,
     params,

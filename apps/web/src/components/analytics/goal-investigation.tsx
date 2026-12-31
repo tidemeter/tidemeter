@@ -3,18 +3,19 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type {
-  DateRange,
   GoalDefinition,
   GoalSession,
   StatsFilter,
 } from "@tidemeter/analytics";
-import { Button, Card, cn } from "@tidemeter/ui";
+import { Button, Card, cn, type DateRange } from "@tidemeter/ui";
 import type { GoalPoint, SourceComparison } from "@/lib/goal-trends";
-import { getPreviousPeriod } from "@/lib/utils/date";
+import { reportParams } from "./use-report";
 import type { ChartNotesProps } from "./chart-notes";
 import { GoalTrendChart } from "./goal-trend-chart";
 
 interface Props extends ChartNotesProps {
+  dateRange: DateRange;
+  baseline: string;
   points: GoalPoint[];
   changes: SourceComparison;
   goal: GoalDefinition;
@@ -60,12 +61,11 @@ export function GoalInvestigation({
 }: Props) {
   const [selected, setSelected] = useState<number | null>(null);
   const { websiteId, dateRange } = chart;
-  const params = new URLSearchParams({
-    ...goal,
-    from: dateRange.from.toISOString(),
-    to: dateRange.to.toISOString(),
-  });
-  if (filters.length) params.set("filters", JSON.stringify(filters));
+  const params = reportParams(
+    dateRange,
+    filters,
+    new URLSearchParams({ ...goal }),
+  );
   if (selected !== null) params.set("point", String(selected));
   const url = `/api/stats/${websiteId}/goals?${params}`;
 
@@ -78,6 +78,7 @@ export function GoalInvestigation({
         onSelect={setSelected}
       />
       <SourcePanel
+        baseline={chart.baseline}
         key={url}
         url={url}
         websiteId={websiteId}
@@ -124,6 +125,7 @@ interface VisitContext {
 }
 
 function SourcePanel({
+  baseline,
   url,
   initial,
   point,
@@ -131,11 +133,13 @@ function SourcePanel({
   ...context
 }: VisitContext & {
   url: string;
+  baseline: string;
   initial: SourceComparison | null;
   point?: GoalPoint;
   clear: () => void;
 }) {
   const { data, error } = useDetail(url, initial);
+  const paired = point?.previous !== null;
   // A point opens all sources (""). The full report waits for a selection.
   const [source, setSource] = useState<string | null>(point ? "" : null);
   const [period, setPeriod] = useState<"current" | "previous" | null>(null);
@@ -159,7 +163,7 @@ function SourcePanel({
       <div className="space-y-2 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-semibold">
-            Completion changes by source
+            {paired ? "Completion changes by source" : "Completions by source"}
           </h2>
           {point && (
             <Button variant="secondary" size="sm" onClick={clear}>
@@ -169,13 +173,13 @@ function SourcePanel({
         </div>
         {point && (
           <p className="text-xs text-gray-500 dark:text-gray-400">
-            {date.formatRange(new Date(point.from), new Date(point.to))} UTC ·
-            Previous{" "}
-            {date.formatRange(
-              new Date(point.previousFrom),
-              new Date(point.previousTo),
-            )}{" "}
-            UTC
+            {date.formatRange(new Date(point.from), new Date(point.to))} UTC ·{" "}
+            {point.previousFrom && point.previousTo
+              ? `${baseline} ${date.formatRange(
+                  new Date(point.previousFrom),
+                  new Date(point.previousTo),
+                )} UTC`
+              : "Outside comparison period"}
           </p>
         )}
         {point && data && <SourceInsight changes={data} />}
@@ -187,17 +191,22 @@ function SourcePanel({
         ) : !data ? (
           <p role="status">Loading sources…</p>
         ) : !data.rows.length ? (
-          <p>No completions in either period.</p>
+          <p>No completions for this selection.</p>
         ) : (
           <p className="text-xs text-gray-500 dark:text-gray-400">
-            Ranked by size of change. Select a source to inspect converting
-            sessions.
+            {paired && "Ranked by size of change. "}Select a source to inspect
+            converting sessions.
           </p>
         )}
       </div>
       {data && data.rows.length > 0 && (
         <>
-          <SourceTable changes={data} selected={source} inspect={inspect} />
+          <SourceTable
+            baseline={baseline}
+            changes={data}
+            selected={source}
+            inspect={inspect}
+          />
           <div className="space-y-3 border-t border-gray-100 p-4 sm:p-5 dark:border-gray-800">
             {source === null ? (
               <Button variant="secondary" size="sm" onClick={() => inspect("")}>
@@ -219,28 +228,25 @@ function SourcePanel({
                         All sources
                       </Button>
                     )}
-                    {(["current", "previous"] as const).map((value) => (
-                      <Button
-                        key={value}
-                        size="sm"
-                        variant={value === active ? "secondary" : "ghost"}
-                        aria-pressed={value === active}
-                        onClick={() => setPeriod(value)}
-                      >
-                        {value === "current" ? "Current" : "Previous"}
-                      </Button>
-                    ))}
+                    {paired &&
+                      (["current", "previous"] as const).map((value) => (
+                        <Button
+                          key={value}
+                          size="sm"
+                          variant={value === active ? "secondary" : "ghost"}
+                          aria-pressed={value === active}
+                          onClick={() => setPeriod(value)}
+                        >
+                          {value === "current" ? "Current" : baseline}
+                        </Button>
+                      ))}
                   </div>
                 </div>
                 <SessionList
                   key={sessionsUrl}
                   url={sessionsUrl}
                   {...context}
-                  dateRange={
-                    active === "current"
-                      ? context.dateRange
-                      : getPreviousPeriod(context.dateRange)
-                  }
+                  comparison={active === "previous"}
                 />
               </>
             )}
@@ -252,10 +258,12 @@ function SourcePanel({
 }
 
 function SourceTable({
+  baseline,
   changes,
   selected,
   inspect,
 }: {
+  baseline: string;
   changes: SourceComparison;
   selected: string | null;
   inspect: (source: string) => void;
@@ -264,8 +272,10 @@ function SourceTable({
   const otherCurrent =
     current - rows.reduce((sum, row) => sum + row.current, 0);
   const otherPrevious =
-    previous - rows.reduce((sum, row) => sum + row.previous, 0);
-  const max = Math.abs(rows[0].delta);
+    previous === null
+      ? null
+      : previous - rows.reduce((sum, row) => sum + (row.previous ?? 0), 0);
+  const max = Math.abs(rows[0].delta ?? 0);
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-right text-xs tabular-nums sm:text-sm">
@@ -278,7 +288,7 @@ function SourceTable({
               Source
             </th>
             <th scope="col" className="px-2">
-              Previous
+              {baseline}
             </th>
             <th scope="col" className="px-2">
               Current
@@ -306,28 +316,34 @@ function SourceTable({
                   {row.source}
                 </button>
               </th>
-              <td className="px-2">{number.format(row.previous)}</td>
+              <td className="px-2">
+                {row.previous === null ? "—" : number.format(row.previous)}
+              </td>
               <td className="px-2">{number.format(row.current)}</td>
               <td className="px-3 sm:px-5">
-                <div
-                  className={cn(
-                    "flex items-center justify-end gap-3 font-semibold",
-                    row.delta < 0 && "text-rose-700 dark:text-rose-400",
-                    row.delta > 0 && "text-emerald-700 dark:text-emerald-400",
-                  )}
-                >
-                  {max > 0 && (
-                    <span aria-hidden className="hidden w-24 sm:block">
-                      <span
-                        className="ml-auto block h-1.5 rounded-full bg-current opacity-65"
-                        style={{
-                          width: (Math.abs(row.delta) / max) * 100 + "%",
-                        }}
-                      />
-                    </span>
-                  )}
-                  <span className="min-w-10">{signed.format(row.delta)}</span>
-                </div>
+                {row.delta === null ? (
+                  "—"
+                ) : (
+                  <div
+                    className={cn(
+                      "flex items-center justify-end gap-3 font-semibold",
+                      row.delta < 0 && "text-rose-700 dark:text-rose-400",
+                      row.delta > 0 && "text-emerald-700 dark:text-emerald-400",
+                    )}
+                  >
+                    {max > 0 && (
+                      <span aria-hidden className="hidden w-24 sm:block">
+                        <span
+                          className="ml-auto block h-1.5 rounded-full bg-current opacity-65"
+                          style={{
+                            width: (Math.abs(row.delta) / max) * 100 + "%",
+                          }}
+                        />
+                      </span>
+                    )}
+                    <span className="min-w-10">{signed.format(row.delta)}</span>
+                  </div>
+                )}
               </td>
             </tr>
           ))}
@@ -337,10 +353,14 @@ function SourceTable({
                 {number.format(remaining)} other{" "}
                 {remaining === 1 ? "source" : "sources"}
               </th>
-              <td className="px-2">{number.format(otherPrevious)}</td>
+              <td className="px-2">
+                {otherPrevious === null ? "—" : number.format(otherPrevious)}
+              </td>
               <td className="px-2">{number.format(otherCurrent)}</td>
               <td className="px-3 sm:px-5">
-                {signed.format(otherCurrent - otherPrevious)}
+                {otherPrevious === null
+                  ? "—"
+                  : signed.format(otherCurrent - otherPrevious)}
               </td>
             </tr>
           )}
@@ -350,10 +370,12 @@ function SourceTable({
             <th scope="row" className="px-3 py-3 text-left sm:px-5">
               Total
             </th>
-            <td className="px-2">{number.format(previous)}</td>
+            <td className="px-2">
+              {previous === null ? "—" : number.format(previous)}
+            </td>
             <td className="px-2">{number.format(current)}</td>
             <td className="px-3 sm:px-5">
-              {signed.format(current - previous)}
+              {previous === null ? "—" : signed.format(current - previous)}
             </td>
           </tr>
         </tfoot>
@@ -363,11 +385,12 @@ function SourceTable({
 }
 
 function SessionList({
+  comparison,
   url,
   websiteId,
   dateRange,
   filters,
-}: VisitContext & { url: string }) {
+}: VisitContext & { url: string; comparison: boolean }) {
   const { data, error } = useDetail<{ sessions: GoalSession[] }>(url);
   if (error)
     return <p role="alert">Could not load sessions. Try another selection.</p>;
@@ -383,12 +406,9 @@ function SessionList({
       </p>
       <ul className="max-h-72 divide-y divide-gray-100 overflow-y-auto dark:divide-gray-800">
         {data.sessions.map((session) => {
-          const search = new URLSearchParams({
-            from: dateRange.from.toISOString(),
-            to: dateRange.to.toISOString(),
-            session: session.sessionId,
-          });
-          if (filters.length) search.set("filters", JSON.stringify(filters));
+          const search = reportParams(dateRange, filters);
+          search.set("session", session.sessionId);
+          if (comparison) search.set("sessionPeriod", "previous");
           return (
             <li key={session.visitorId + ":" + session.sessionId}>
               <Link

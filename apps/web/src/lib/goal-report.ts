@@ -7,9 +7,8 @@ import { getPayload } from "payload";
 import config from "@payload-config";
 import { isDemoMode } from "./demo";
 import { goalSchema } from "./goal";
-import { goalBuckets, goalPoints, rankSources } from "./goal-trends";
+import { goalPoints, rankSources, type GoalBuckets } from "./goal-trends";
 import { privacyRules } from "./ingestion/privacy";
-import { getPreviousPeriod } from "./utils/date";
 
 export async function getGoalOptions(
   repo: AnalyticsRepository,
@@ -47,13 +46,14 @@ async function allowedGoalProperties({ websiteId, goal }: GoalQuery) {
 export async function getGoalComparison(
   repo: AnalyticsRepository,
   query: GoalQuery,
+  buckets: GoalBuckets,
 ) {
   const allowed = await allowedGoalProperties(query);
-  const buckets = goalBuckets(query.dateRange);
 
-  async function report(period: GoalQuery) {
+  async function report({ dateRange, trend: scale }: typeof buckets.current) {
+    const period = { ...query, dateRange };
     const [result, properties] = await Promise.all([
-      repo.getGoalReport({ ...period, trend: buckets.trend }),
+      repo.getGoalReport({ ...period, trend: scale }),
       allowed.length ? repo.getGoalProperties(period, allowed) : [],
     ]);
     const { trend, contributions, ...metrics } = result;
@@ -61,15 +61,15 @@ export async function getGoalComparison(
   }
 
   const [current, previous] = await Promise.all([
-    report(query),
-    report({ ...query, dateRange: getPreviousPeriod(query.dateRange) }),
+    report(buckets.current),
+    report(buckets.previous),
   ]);
   // Keep the full set of attributed sources on the server. The browser only
   // needs the largest changes, totals, and aligned chart points.
   return {
     current: current.report,
     previous: previous.report,
-    points: goalPoints(query.dateRange, current.trend, previous.trend),
+    points: goalPoints(buckets, current.trend, previous.trend),
     changes: rankSources(current, previous),
   };
 }

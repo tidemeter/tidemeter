@@ -3,12 +3,15 @@ import { requireWebsitePageAccess } from "@/lib/websites";
 import { visitorSegment, type JourneyParams } from "@/lib/funnel-report";
 import { reportProps, type ReportParams } from "@/lib/report";
 import { getAnalyticsRepository } from "@/lib/analytics";
+import { getPreviousPeriod } from "@/lib/utils/date";
 import { databaseText } from "@/lib/validation";
 import { VisitorProfile } from "@/components/analytics/visitor-profile";
 
 interface Props {
   params: Promise<{ websiteId: string; visitorId: string }>;
-  searchParams: Promise<ReportParams & JourneyParams & { session?: string }>;
+  searchParams: Promise<
+    ReportParams & JourneyParams & { session?: string; sessionPeriod?: string }
+  >;
 }
 
 export default async function VisitorProfilePage({
@@ -41,7 +44,9 @@ export default async function VisitorProfilePage({
   const profile = await repo.getVisitorProfile(
     access.numericId,
     visitorId,
-    props.dateRange,
+    segment.sessionId && sp.sessionPeriod === "previous"
+      ? (props.dateRange.comparison ?? getPreviousPeriod(props.dateRange))
+      : props.dateRange,
     segment,
   );
   if (!profile) notFound();

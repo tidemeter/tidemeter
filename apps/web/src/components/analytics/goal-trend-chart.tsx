@@ -18,6 +18,7 @@ import { formatNumber } from "@/lib/utils/date";
 import { ChartNotes, visibleNotes, type ChartNotesProps } from "./chart-notes";
 
 interface Props extends ChartNotesProps {
+  baseline?: string;
   points: GoalPoint[];
   selected: number | null;
   onSelect: (index: number | null) => void;
@@ -84,9 +85,11 @@ export function goalNoteMarkers(points: GoalPoint[], notes: ChartNote[]) {
 }
 
 function TrendTooltip({
+  baseline,
   point,
   notes,
 }: {
+  baseline: string;
   point: GoalPoint;
   notes?: ChartNote[];
 }) {
@@ -99,15 +102,19 @@ function TrendTooltip({
         </p>
         {sessionCounts(point.current)}
       </div>
-      <div>
-        <p className="font-medium">
-          Previous · {period(point.previousFrom, point.previousTo)}
-        </p>
-        <p className="text-gray-500 dark:text-gray-400">
-          {summary(point.previous)}
-        </p>
-        {sessionCounts(point.previous)}
-      </div>
+      {point.previous && point.previousFrom && point.previousTo ? (
+        <div>
+          <p className="font-medium">
+            {baseline} · {period(point.previousFrom, point.previousTo)}
+          </p>
+          <p className="text-gray-500 dark:text-gray-400">
+            {summary(point.previous)}
+          </p>
+          {sessionCounts(point.previous)}
+        </div>
+      ) : (
+        <p>Outside comparison period</p>
+      )}
       {notes?.slice(0, 2).map((note) => (
         <p key={note.date + note.text} className="line-clamp-2 wrap-anywhere">
           <span className="font-medium text-amber-700 dark:text-amber-400">
@@ -128,6 +135,7 @@ const tick = { fontSize: 11, fill: "#94a3b8" };
 const axis = { tick, axisLine: false, tickLine: false };
 
 export function GoalTrendChart({
+  baseline = "Previous",
   points,
   selected,
   onSelect,
@@ -138,7 +146,8 @@ export function GoalTrendChart({
   const selection = selected === null ? undefined : points[selected];
   const first = points[0];
   const hasSessions = points.some(
-    ({ current, previous }) => current.sessions > 0 || previous.sessions > 0,
+    ({ current, previous }) =>
+      current.sessions > 0 || (previous?.sessions ?? 0) > 0,
   );
   const hourly = Date.parse(first.to) - Date.parse(first.from) + 1 < 86_400_000;
 
@@ -153,7 +162,7 @@ export function GoalTrendChart({
           </span>
           <span className="flex items-center gap-1.5">
             <span className="w-5 border-t-2 border-dashed border-slate-400" />
-            Previous period
+            {baseline} period
           </span>
         </div>
       </div>
@@ -163,7 +172,7 @@ export function GoalTrendChart({
             <h3 className="text-sm font-medium">{label}</h3>
             {key === "conversionRate" && !hasSessions && (
               <p className="pointer-events-none absolute inset-x-0 top-1/2 text-center text-xs text-gray-500 dark:text-gray-400">
-                No eligible sessions in either period
+                No eligible sessions in the displayed intervals
               </p>
             )}
             <ResponsiveContainer
@@ -216,6 +225,7 @@ export function GoalTrendChart({
                     const point = points.find(({ from }) => from === label);
                     return active && point ? (
                       <TrendTooltip
+                        baseline={baseline}
                         point={point}
                         notes={markers.get(point.from)}
                       />
@@ -291,11 +301,14 @@ export function GoalTrendChart({
             <option value="">Entire range</option>
             {points.map((point) => {
               const label = `${period(point.from, point.to)} · ${summary(point.current)}`;
+              const comparison = point.previous
+                ? `${baseline} period ${summary(point.previous)}`
+                : "Outside comparison period";
               return (
                 <option
                   key={point.index}
                   value={point.index}
-                  aria-label={`${label}. Previous period ${summary(point.previous)}`}
+                  aria-label={`${label}. ${comparison}`}
                 >
                   {label}
                 </option>

@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import { GET as funnel } from "@/app/api/stats/[websiteId]/funnel/route";
 import { GET as visitors } from "@/app/api/stats/[websiteId]/visitors/route";
-import { reportHref } from "@/components/analytics/use-report";
+import { reportHref, reportParams } from "@/components/analytics/use-report";
+import { reportProps } from "@/lib/report";
 
 const access = vi.hoisted(() => vi.fn());
 const find = vi.hoisted(() => vi.fn());
@@ -31,7 +32,9 @@ const steps = [
     matchValue: "signup",
   },
 ];
-const filters = [{ property: "channel", operator: "eq", value: "Email" }];
+const filters = [
+  { property: "channel", operator: "eq" as const, value: "Email" },
+];
 const search = new URLSearchParams({
   from: "2026-01-01",
   to: "2026-01-31",
@@ -48,6 +51,56 @@ beforeEach(() => {
   find.mockResolvedValue({ docs: [{ id: 2, name: "Signup", steps }] });
   repo.getFunnelResult.mockResolvedValue({ steps: [] });
   repo.getVisitors.mockResolvedValue({ data: [] });
+});
+
+it("keeps dates, comparison and filters on same-site report links and clears a reset comparison", () => {
+  const range = {
+    label: "Custom",
+    from: new Date("2026-03-01T00:00:00Z"),
+    to: new Date("2026-03-31T23:59:59.999Z"),
+    comparison: {
+      from: new Date("2026-02-01T00:00:00Z"),
+      to: new Date("2026-02-28T23:59:59.999Z"),
+    },
+  };
+  const selected = reportParams(range, filters, new URLSearchParams(search));
+  const link = reportHref("https://test/site/retention", selected);
+  const params = new URL(link).searchParams;
+  expect([...params.keys()].sort()).toEqual([
+    "compareFrom",
+    "compareTo",
+    "filters",
+    "from",
+    "label",
+    "to",
+  ]);
+  const props = reportProps(
+    {
+      website: {
+        id: 17,
+        publicId: "site",
+        name: "Test",
+        domain: "example.com",
+        isActive: true,
+        updatedAt: "2026-01-01",
+      },
+      publicId: "site",
+      numericId: "17",
+      canEdit: true,
+    },
+    Object.fromEntries(params),
+    90,
+  );
+  expect(props.dateRange).toEqual(range);
+  expect(props.filters).toEqual(filters);
+  const reset = reportParams(
+    { ...range, comparison: undefined },
+    filters,
+    params,
+  );
+  expect(reset.has("compareFrom")).toBe(false);
+  expect(reset.has("compareTo")).toBe(false);
+  expect(reset.get("filters")).toBe(JSON.stringify(filters));
 });
 
 it("carries only the report context from Goals into the funnel and drop-off list", async () => {

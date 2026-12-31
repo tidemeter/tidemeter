@@ -230,7 +230,13 @@ it("rejects incomplete or invalid goal and date parameters", async () => {
     "from=2026-01-01",
     "from=&to=",
     "from=invalid&to=2026-01-01",
+    "from=2025-02-29&to=2025-03-01",
     "from=2026-02-01&to=2026-01-01",
+    "compareFrom=2025-01-01",
+    "compareTo=2025-01-01",
+    "compareFrom=2025-02-29&compareTo=2025-03-01",
+    "compareFrom=2025-03-02&compareTo=2025-03-01",
+    "compareFrom=&compareTo=",
   ]) {
     expect((await request(query)).status).toBe(400);
   }
@@ -259,6 +265,58 @@ const investigation = new URLSearchParams({
   filters: JSON.stringify([
     { property: "country", operator: "eq", value: "US" },
   ]),
+});
+
+it("uses the chosen comparison for goal totals, properties and session drilldowns", async () => {
+  const search = new URLSearchParams(investigation);
+  search.set("compareFrom", "2026-04-04T00:00:00.000Z");
+  search.set("compareTo", "2026-04-04T23:59:59.999Z");
+  const comparison = {
+    from: new Date("2026-04-04T00:00:00Z"),
+    to: new Date("2026-04-04T23:59:59.999Z"),
+  };
+  findByID.mockResolvedValue({ allowedEventProperties: "plan" });
+  repo.getGoalReport.mockResolvedValue({ contributions: [], trend: [] });
+  repo.getGoalProperties.mockResolvedValue([]);
+  const result = await (await request(search.toString())).json();
+  expect(result.points[0].previousFrom).toBe(comparison.from.toISOString());
+  const expected = expect.objectContaining({
+    dateRange: comparison,
+    filters: [{ property: "country", operator: "eq", value: "US" }],
+  });
+  expect(repo.getGoalReport).toHaveBeenNthCalledWith(2, expected);
+  expect(repo.getGoalProperties).toHaveBeenNthCalledWith(2, expected, ["plan"]);
+  repo.getGoalSessions.mockResolvedValue([]);
+  await request(search + "&sessions=previous&point=1&source=Search");
+  expect(repo.getGoalSessions).toHaveBeenCalledWith(
+    expect.objectContaining({
+      dateRange: comparison,
+      firstViewRange: {
+        from: new Date("2026-04-04T01:00:00Z"),
+        to: new Date("2026-04-04T01:59:59.999Z"),
+      },
+    }),
+    "Search",
+  );
+});
+
+it("does not claim a gain or fetch visits beyond a shorter comparison", async () => {
+  const search = new URLSearchParams(investigation);
+  search.set("compareFrom", "2026-01-01T00:00:00Z");
+  search.set("compareTo", "2026-01-01T00:59:59.999Z");
+  repo.getGoalReport.mockResolvedValue({
+    contributions: [{ source: "Search", completions: 7 }],
+  });
+  const result = await (await request(search + "&point=1")).json();
+  expect(result).toMatchObject({
+    current: 7,
+    previous: null,
+    rows: [{ source: "Search", current: 7, previous: null, delta: null }],
+  });
+  expect(repo.getGoalReport).toHaveBeenCalledOnce();
+  const sessions = await request(search + "&point=1&sessions=previous");
+  expect(await sessions.json()).toEqual({ sessions: [] });
+  expect(repo.getGoalSessions).not.toHaveBeenCalled();
 });
 
 it("ranks sources from the full comparison and keeps internal aggregates private", async () => {

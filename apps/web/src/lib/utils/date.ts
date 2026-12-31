@@ -107,8 +107,18 @@ export function parseFilters(searchParams: URLSearchParams): StatsFilter[] {
   return filters;
 }
 
-export function inferInterval(dateRange: DateRange): TimeInterval {
-  const diffMs = dateRange.to.getTime() - dateRange.from.getTime();
+export function rangeSpan(range: DateRange) {
+  return range.to.getTime() - range.from.getTime();
+}
+
+export function inferInterval(
+  dateRange: DateRange,
+  comparison?: DateRange,
+): TimeInterval {
+  const diffMs = Math.max(
+    rangeSpan(dateRange),
+    comparison ? rangeSpan(comparison) : 0,
+  );
   const diffDays = diffMs / 86400000;
 
   if (diffDays <= 1) return "hour";

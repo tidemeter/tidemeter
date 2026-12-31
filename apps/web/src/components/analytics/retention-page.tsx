@@ -324,7 +324,7 @@ export function RetentionPage(props: ReportProps) {
           </h1>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <GranularityPicker
             value={granularity}
             onChange={(value) =>
