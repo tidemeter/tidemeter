@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.33](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.32...tidemeter-v0.1.33) (2026-12-31)
+
+
+### Features
+
+* compare custom dates and keep filters across reports. ([ecd8b07](https://github.com/tidemeter/tidemeter/commit/ecd8b07c500b4f1424c09851fe30f94789a3f69b))
+* rank TideMeter feature priorities and update the roadmap. ([925ad46](https://github.com/tidemeter/tidemeter/commit/925ad46f3137cc3bb58befdc69b554c58a9a4f39))
+* show goal trends and explain conversion changes by source. ([85af459](https://github.com/tidemeter/tidemeter/commit/85af45930b21d99e2d56cdc2eec3179a6d9f9189))
+* verify tracking and test events privately. ([f34f303](https://github.com/tidemeter/tidemeter/commit/f34f303a9e07e419e690b372c76494edf848fd8a))
+
+
+### Bug Fixes
+
+* preserve session attribution and track subdomain hostnames. ([553be66](https://github.com/tidemeter/tidemeter/commit/553be66aa373d499460647d78280f5d66e09d723))
+
 ## [0.1.32](https://github.com/tidemeter/tidemeter/compare/tidemeter-v0.1.31...tidemeter-v0.1.32) (2026-12-30)
 
 
